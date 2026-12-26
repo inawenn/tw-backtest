@@ -46,6 +46,14 @@ jobs:
       - name: 和研究文件對照，驗證回測引擎
         run: node scripts/verify.mjs
 
+      # GitHub Pages 會讓瀏覽器快取 10 分鐘；每次部署換版本號，才不會拿舊程式配新資料
+      - name: 加上版本號
+        run: |
+          v="${GITHUB_SHA::8}-${GITHUB_RUN_NUMBER}"
+          sed -i "s#href=\"style.css\"#href=\"style.css?v=$v\"#; s#src=\"app.js\"#src=\"app.js?v=$v\"#" site/index.html
+          sed -i "s#from './engine.js'#from './engine.js?v=$v'#; s#'./worker.js'#'./worker.js?v=$v'#" site/app.js site/worker.js
+          grep -c "v=$v" site/index.html site/app.js site/worker.js
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
