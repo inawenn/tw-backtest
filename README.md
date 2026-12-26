@@ -8,7 +8,7 @@
 
 | 部分 | 在哪裡跑 | 做什麼 |
 |---|---|---|
-| 每日資料更新 | GitHub Actions（週一到週五台北 16:30） | 從 Yahoo Finance 下載加權指數、0050 與上市櫃普通股的日資料，整理成約數 MB 的壓縮檔 |
+| 每日資料更新 | GitHub Actions（週一到週五台北 16:30） | 從 Yahoo Finance 下載加權指數、0050 與上市櫃普通股的日資料，整理成約 10 MB 的壓縮檔（瀏覽器第一次開啟時下載，之後用快取） |
 | 網站 | GitHub Pages | 靜態網頁，不需要伺服器 |
 | 回測計算 | 看網頁的人的瀏覽器（背景執行緒） | 每次改參數約 1 秒內算完，手機也能用 |
 
@@ -32,8 +32,8 @@
 | `site/engine.js` | 回測引擎（純函式；瀏覽器與驗證共用） |
 | `site/worker.js`、`site/app.js`、`site/index.html`、`site/style.css` | 網頁 |
 | `scripts/build-data.mjs` | 下載並整理資料（在 Actions 上跑） |
-| `scripts/verify.mjs` | 用預設方案檢查引擎，結果寫在每次 Actions 的摘要 |
-| `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新股票 |
+| `scripts/verify.mjs` | 和 tw-trading-dashboard 的回測文件對照：0050 方案必須一致，強勢股比對交易筆數、勝率、最大跌幅與 18 種參數變化；沒過就不部署，結果寫在每次 Actions 的摘要 |
+| `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新上市的普通股（不含存託憑證） |
 | `.github/workflows/deploy.yml` | 排程、下載資料、驗證、部署 |
 
 ## 手動更新資料
