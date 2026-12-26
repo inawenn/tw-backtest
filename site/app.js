@@ -58,14 +58,18 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 function buildForm() {
-  const form = $('form');
-  for (const g of GROUPS) {
+  // 基本設定一直顯示；其餘收進「進階參數」，手機上預設收起，結果才不會被整張表單擠到很下面
+  const form = $('form'), more = el('details', { class: 'more' });
+  more.open = window.matchMedia('(min-width: 901px)').matches;
+  more.append(el('summary', {}, '進階參數：選股、買賣條件、成交與成本'));
+  GROUPS.forEach((g, k) => {
     const set = el('fieldset');
     set._show = g.show;
     set.append(el('legend', {}, g.title));
     for (const f of g.fields) set.append(fieldRow(f));
-    form.append(set);
-  }
+    (k === 0 ? form : more).append(set);
+  });
+  form.append(more);
 }
 function fieldRow(f) {
   const id = 'f_' + f.key, row = el('div', { class: `field${f.type === 'check' ? ' check' : ''}${f.type === 'select' ? ' wide' : ''}` });

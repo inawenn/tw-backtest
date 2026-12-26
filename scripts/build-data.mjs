@@ -14,7 +14,9 @@ const POOL_START = 240;   // 從第 240 個交易日起算成交值排名
 const POOL_KEEP = 250;    // 曾進入「股價 ≥ 10 元、近 20 日平均成交值前 250 名」的股票才放進網站資料
 const PRICE_FLOOR = 10;
 const HISTORY_KEEP = 260; // 第一次進榜前保留 260 根日 K，供均線與漲幅計算
+// 普通股：四碼、非 0 開頭；91xx 與名稱帶「-DR」的是台灣存託憑證（TDR），不算普通股
 const COMMON = /^[1-9]\d{3}$/;
+const isCommon = (id, name = '') => COMMON.test(id) && !/^91/.test(id) && !/-?DR$/i.test(name);
 const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const CONCURRENCY = 4, GAP_MS = 120;
@@ -36,7 +38,7 @@ async function getJson(url) {
   return r.json();
 }
 async function loadUniverse() {
-  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data-src', 'universe.json'), 'utf8')).filter(s => COMMON.test(s?.id));
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data-src', 'universe.json'), 'utf8')).filter(s => s?.id && isCommon(s.id, s.name));
   const byId = new Map(seed.map(s => [s.id, { id: s.id, name: s.name || '', sector: s.sector || '', market: s.market || '上市' }]));
   const pick = (row, re) => { const k = Object.keys(row).find(x => re.test(x)); return k ? String(row[k]).trim() : ''; };
   const sources = [
@@ -49,7 +51,7 @@ async function loadUniverse() {
       let added = 0;
       for (const r of rows) {
         const id = pick(r, codeRe), name = pick(r, nameRe);
-        if (!COMMON.test(id)) continue;
+        if (!isCommon(id, name)) continue;
         const cur = byId.get(id);
         if (!cur) { byId.set(id, { id, name, sector: '', market }); added++; }
         else { if (name) cur.name = name; cur.market = market; }
