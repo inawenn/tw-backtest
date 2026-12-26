@@ -1,0 +1,226 @@
+// 在 GitHub Actions 上執行（不在個人電腦上跑）：從 Yahoo Finance 下載加權指數、0050 與上市櫃普通股的日資料，
+// 整理成網站用的壓縮資料檔 site/data/market.json.gz。單檔下載失敗時沿用上次的快取（.cache/yahoo）。
+// 用法：node scripts/build-data.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CACHE = path.join(ROOT, '.cache', 'yahoo');
+const OUT = path.join(ROOT, 'site', 'data');
+const FROM = '2016-01-01';
+const POOL_START = 240;   // 從第 240 個交易日起算成交值排名
+const POOL_KEEP = 250;    // 曾進入「股價 ≥ 10 元、近 20 日平均成交值前 250 名」的股票才放進網站資料
+const PRICE_FLOOR = 10;
+const HISTORY_KEEP = 260; // 第一次進榜前保留 260 根日 K，供均線與漲幅計算
+const COMMON = /^[1-9]\d{3}$/;
+const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const CONCURRENCY = 4, GAP_MS = 120;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function taipeiNow() {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const p = Object.fromEntries(fmt.formatToParts(new Date()).filter(x => x.type !== 'literal').map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
+}
+const NOW = taipeiNow();
+const LAST_OK = NOW.hm >= '14:00' ? NOW.date : addDays(NOW.date, -1); // 盤中的當日資料不算
+
+/* ---------- 股票清單：內建清單＋證交所／櫃買中心最新清單 ---------- */
+async function getJson(url) {
+  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+async function loadUniverse() {
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data-src', 'universe.json'), 'utf8')).filter(s => COMMON.test(s?.id));
+  const byId = new Map(seed.map(s => [s.id, { id: s.id, name: s.name || '', sector: s.sector || '', market: s.market || '上市' }]));
+  const pick = (row, re) => { const k = Object.keys(row).find(x => re.test(x)); return k ? String(row[k]).trim() : ''; };
+  const sources = [
+    ['https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL', '上市', /^Code$/i, /^Name$/i],
+    ['https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes', '上櫃', /CompanyCode$|^Code$/i, /CompanyName$|^Name$/i],
+  ];
+  for (const [url, market, codeRe, nameRe] of sources) {
+    try {
+      const rows = await getJson(url);
+      let added = 0;
+      for (const r of rows) {
+        const id = pick(r, codeRe), name = pick(r, nameRe);
+        if (!COMMON.test(id)) continue;
+        const cur = byId.get(id);
+        if (!cur) { byId.set(id, { id, name, sector: '', market }); added++; }
+        else { if (name) cur.name = name; cur.market = market; }
+      }
+      console.log(`[清單] ${market}：${rows.length} 筆，新增 ${added} 檔`);
+    } catch (e) {
+      console.log(`[清單] ${market} 下載失敗（${e.message}），沿用內建清單`);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/* ---------- Yahoo Finance 日資料 ---------- */
+let queue = Promise.resolve(), nextAt = 0;
+async function paced(fn) {
+  const prev = queue;
+  let release;
+  queue = new Promise(r => (release = r));
+  await prev;
+  try {
+    const wait = Math.max(0, nextAt - Date.now());
+    if (wait) await sleep(wait);
+    nextAt = Date.now() + GAP_MS;
+  } finally { release(); }
+  return fn();
+}
+function parseChart(res) {
+  const ts = res?.timestamp || [], q = res?.indicators?.quote?.[0] || {}, aj = res?.indicators?.adjclose?.[0]?.adjclose || [];
+  const rows = new Map();
+  for (let i = 0; i < ts.length; i++) {
+    const c = Number(q.close?.[i]);
+    if (!(c > 0) || !Number.isFinite(Number(ts[i]))) continue;
+    const date = new Date(Number(ts[i]) * 1000 + 8 * 3600e3).toISOString().slice(0, 10); // 台北日期
+    if (date < FROM || date > LAST_OK) continue;
+    const o = Number(q.open?.[i]), v = Number(q.volume?.[i]), a = Number(aj[i]);
+    rows.set(date, [date, o > 0 ? o : c, c, a > 0 ? a : c, v > 0 ? v : 0]);
+  }
+  return [...rows.values()].sort((x, y) => (x[0] < y[0] ? -1 : 1));
+}
+async function fetchChart(symbol) {
+  const p1 = Math.floor(Date.parse(FROM + 'T00:00:00Z') / 1000), p2 = Math.floor(Date.now() / 1000) + 86400;
+  const query = `/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${p1}&period2=${p2}&interval=1d&events=div%2Csplits&includeAdjustedClose=true`;
+  let err = null;
+  for (let a = 0; a < 6; a++) {
+    try {
+      const r = await paced(() => fetch(HOSTS[a % HOSTS.length] + query, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(45000) }));
+      if (r.status === 404) return [];
+      if (r.status === 429 || r.status >= 500) { err = new Error(`HTTP ${r.status}`); await sleep(3000 + a * 3000); continue; }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const body = await r.json().catch(() => null), result = body?.chart?.result?.[0];
+      if (!result) {
+        if (/not found/i.test(JSON.stringify(body?.chart?.error || ''))) return [];
+        throw new Error('回應格式異常');
+      }
+      return parseChart(result);
+    } catch (e) {
+      err = e;
+      await sleep(1500 * (a + 1));
+    }
+  }
+  throw err || new Error('下載失敗');
+}
+const cacheFile = name => path.join(CACHE, `${name.replace(/[^\w.-]/g, '_')}.json`);
+function readCache(name) { try { return JSON.parse(fs.readFileSync(cacheFile(name), 'utf8')); } catch { return null; } }
+async function getSeries(name, symbol, stats) {
+  try {
+    const rows = await fetchChart(symbol);
+    if (rows.length) { fs.writeFileSync(cacheFile(name), JSON.stringify(rows)); stats.fresh++; return rows; }
+    stats.empty++;
+    return readCache(name) || [];
+  } catch (e) {
+    const cached = readCache(name);
+    if (cached?.length) { stats.cached++; return cached; }
+    stats.failed.push(`${symbol}：${e.message}`);
+    return [];
+  }
+}
+
+/* ---------- 主流程 ---------- */
+fs.mkdirSync(CACHE, { recursive: true });
+fs.mkdirSync(OUT, { recursive: true });
+const t0 = Date.now();
+const universe = await loadUniverse();
+const stats = { fresh: 0, cached: 0, empty: 0, failed: [] };
+console.log(`[下載] ${universe.length} 檔，${FROM} → ${LAST_OK}`);
+
+const taiexRows = await getSeries('TWII', '^TWII', stats);
+const etfRows = await getSeries('0050', '0050.TW', stats);
+if (taiexRows.length < 1000 || etfRows.length < 1000) throw new Error('加權指數或 0050 資料不足，停止更新（網站保留上一版）');
+
+const series = new Array(universe.length);
+let cursor = 0, done = 0;
+async function worker() {
+  while (cursor < universe.length) {
+    const k = cursor++, s = universe[k];
+    series[k] = await getSeries(s.id, `${s.id}${s.market === '上櫃' ? '.TWO' : '.TW'}`, stats);
+    if (++done % 200 === 0) console.log(`[下載] ${done}/${universe.length}　新抓 ${stats.fresh}　用快取 ${stats.cached}　無資料 ${stats.empty}　失敗 ${stats.failed.length}`);
+  }
+}
+await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+const withData = series.filter(r => r?.length).length;
+console.log(`[下載] 完成：有資料 ${withData} 檔，新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}，${Math.round((Date.now() - t0) / 1000)} 秒`);
+if (stats.failed.length) console.log('[下載] 失敗：' + stats.failed.slice(0, 15).join('；'));
+if (withData < universe.length * 0.6) throw new Error(`只有 ${withData} 檔有資料，停止更新（網站保留上一版）`);
+
+// 交易日曆：加權指數的日期，剔除全市場幾乎都沒有資料的日子（Yahoo 偶有缺漏）
+const cover = new Map();
+for (const rows of series) if (rows) for (const r of rows) cover.set(r[0], (cover.get(r[0]) || 0) + 1);
+const minCover = Math.max(50, Math.floor(universe.length * 0.02));
+const cal = [...new Set(taiexRows.map(r => r[0]))].sort().filter(d => (cover.get(d) || 0) >= minCover);
+const N = cal.length, calIdx = new Map(cal.map((d, i) => [d, i]));
+console.log(`[整理] 交易日 ${N} 天（${cal[0]} → ${cal[N - 1]}）`);
+
+// 每檔對齊到交易日曆
+const stocks = universe.map((s, k) => {
+  const rows = (series[k] || []).filter(r => calIdx.has(r[0]));
+  const n = rows.length, t = new Int32Array(n), map = new Int32Array(N).fill(-1), pm = new Float64Array(n + 1);
+  rows.forEach((r, i) => { t[i] = calIdx.get(r[0]); map[t[i]] = i; pm[i + 1] = pm[i] + Math.round(r[4] * r[2]); });
+  return { ...s, rows, n, t, map, pm, firstIn: -1 };
+});
+
+// 哪些股票曾進入成交值前 POOL_KEEP 名
+for (let t = POOL_START; t < N; t++) {
+  const list = [];
+  for (const st of stocks) {
+    const i = st.map[t];
+    if (i < 19 || st.map[t - 19] !== i - 19 || st.rows[i][2] < PRICE_FLOOR) continue;
+    list.push([(st.pm[i + 1] - st.pm[i - 19]) / 20, st, i]);
+  }
+  list.sort((a, b) => b[0] - a[0]);
+  for (const [, st, i] of list.slice(0, POOL_KEEP)) if (st.firstIn < 0) st.firstIn = i;
+}
+
+// 編碼：收盤價 ×100 逐日差分（停牌日為 null）、開盤 − 收盤（×100）、成交值（十萬元）、還原因子分段 [相對位置, 因子]
+const out = [];
+for (const st of stocks) {
+  if (st.firstIn < 0) continue;
+  const k0 = Math.max(0, st.firstIn - HISTORY_KEEP), s = st.t[k0], last = st.t[st.n - 1];
+  const c = [], o = [], m = [], f = [];
+  let prev = null, seg = null;
+  const closeSeg = () => { if (seg) f.push([seg.k, Number((seg.sum / seg.cnt).toPrecision(8))]); };
+  for (let t = s; t <= last; t++) {
+    const i = st.map[t];
+    if (i < 0) { c.push(null); o.push(0); m.push(0); continue; }
+    const [, op, cl, aj, vol] = st.rows[i], cc = Math.round(cl * 100), ratio = aj / cl;
+    c.push(prev === null ? cc : cc - prev); prev = cc;
+    o.push(Math.round(op * 100) - cc);
+    m.push(Math.round((vol * cl) / 1e5));
+    if (!seg || Math.abs(ratio / seg.ref - 1) > 2e-4) { closeSeg(); seg = { k: t - s, ref: ratio, sum: 0, cnt: 0 }; }
+    seg.ref = ratio; seg.sum += ratio; seg.cnt++;
+  }
+  closeSeg();
+  out.push({ id: st.id, name: st.name, sector: st.sector, market: st.market, s, b0: k0, c, o, m, f });
+}
+
+const byDate = rows => new Map(rows.map(r => [r[0], r]));
+const tx = byDate(taiexRows), ex = byDate(etfRows), r4 = v => Math.round(v * 1e4) / 1e4;
+const data = {
+  v: 1, updated: new Date().toISOString(), from: FROM, cal,
+  taiex: cal.map(d => (tx.has(d) ? Math.round(tx.get(d)[2] * 100) / 100 : null)),
+  etf: {
+    open: cal.map(d => (ex.has(d) ? r4(ex.get(d)[1]) : null)),
+    close: cal.map(d => (ex.has(d) ? r4(ex.get(d)[2]) : null)),
+    adj: cal.map(d => (ex.has(d) ? Math.round(ex.get(d)[3] * 1e6) / 1e6 : null)),
+  },
+  stocks: out,
+};
+const json = JSON.stringify(data), gz = zlib.gzipSync(Buffer.from(json), { level: 9 });
+fs.writeFileSync(path.join(OUT, 'market.json.gz'), gz);
+const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length };
+fs.writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(meta));
+console.log(`[完成] 網站資料 ${out.length} 檔，原始 ${(json.length / 1e6).toFixed(1)} MB，壓縮後 ${(gz.length / 1e6).toFixed(2)} MB，資料到 ${cal[N - 1]}`);
+const summary = process.env.GITHUB_STEP_SUMMARY;
+if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n\n`);

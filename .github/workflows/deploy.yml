@@ -1,0 +1,75 @@
+name: 更新資料並部署網站
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 8 * * 1-5'   # 台北時間週一到週五 16:30（收盤後）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 還原上次下載的資料
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache
+          key: yahoo-${{ github.run_id }}
+          restore-keys: yahoo-
+
+      - name: 下載歷史資料並整理
+        run: node scripts/build-data.mjs
+
+      - name: 保存這次下載的資料
+        uses: actions/cache/save@v4
+        with:
+          path: .cache
+          key: yahoo-${{ github.run_id }}
+
+      - name: 用預設方案驗證回測引擎
+        run: node scripts/verify.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      # 公開倉庫 60 天沒有提交時，GitHub 會停用排程；45 天沒動就補一個空提交
+      - name: 保持每日排程
+        if: github.event_name == 'schedule'
+        run: |
+          last=$(git log -1 --format=%ct); now=$(date +%s)
+          if [ $(( (now - last) / 86400 )) -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "保持每日資料更新排程"
+            git push
+          fi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

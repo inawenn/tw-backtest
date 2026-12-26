@@ -1,0 +1,10 @@
+{
+  "name": "tw-backtest",
+  "private": true,
+  "type": "module",
+  "description": "台股策略回測網站：GitHub Actions 每天抓歷史資料，回測在瀏覽器裡跑",
+  "scripts": {
+    "build-data": "node scripts/build-data.mjs",
+    "verify": "node scripts/verify.mjs"
+  }
+}

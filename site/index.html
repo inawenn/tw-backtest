@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台股策略回測</title>
+<meta name="description" content="自動抓台股歷史資料，用現行策略或自訂參數跑回測，看損益、回撤與每筆交易。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23257de0'/%3E%3Cpath d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <h1>台股策略回測</h1>
+    <p id="dataInfo" class="muted">載入資料中…</p>
+  </div>
+</header>
+
+<main class="wrap layout">
+  <aside class="panel" id="panel">
+    <div class="preset">
+      <label for="preset">方案</label>
+      <select id="preset"></select>
+      <p class="hint">選一個方案，或直接改下面的數字（會變成「自訂」）。改完自動重算。</p>
+    </div>
+    <form id="form" autocomplete="off"></form>
+    <div class="panel-actions">
+      <button type="button" id="resetBtn" class="ghost">還原這個方案的預設值</button>
+      <button type="button" id="shareBtn" class="ghost">複製這組設定的連結</button>
+    </div>
+  </aside>
+
+  <section class="results" id="results" aria-live="polite">
+    <div id="status" class="status">準備中…</div>
+    <div id="out" hidden>
+      <p id="summary" class="summary"></p>
+      <div id="kpis" class="kpis"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>資產變化</h2>
+          <label class="toggle"><input type="checkbox" id="logScale"> 對數刻度</label>
+        </div>
+        <div id="legend" class="legend"></div>
+        <div id="chartEquity" class="chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>從最高點回落多少</h2></div>
+        <div id="chartDD" class="chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>逐年報酬</h2></div>
+        <div class="table-wrap"><table id="yearly" class="tbl"></table></div>
+      </div>
+
+      <div class="card" id="nowCard">
+        <div class="card-head"><h2 id="nowTitle">最新一天的狀態</h2></div>
+        <div id="now"></div>
+      </div>
+
+      <div class="card" id="tradeCard">
+        <div class="card-head">
+          <h2>強勢股交易紀錄</h2>
+          <button type="button" class="ghost small" id="csvTrades">下載 CSV</button>
+        </div>
+        <p id="tradeStats" class="muted"></p>
+        <div class="table-wrap"><table id="trades" class="tbl"></table></div>
+        <button type="button" class="ghost" id="moreTrades" hidden></button>
+      </div>
+
+      <div class="card" id="etfCard">
+        <div class="card-head"><h2>0050 買賣紀錄</h2></div>
+        <div id="etfLog"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>每日資產</h2>
+          <button type="button" class="ghost small" id="csvNav">下載 CSV</button>
+        </div>
+        <p class="muted">圖表的原始數字：每個交易日的資產（元），含 0050 抱住的對照。</p>
+      </div>
+    </div>
+
+    <div class="card notes">
+      <h2>回測怎麼算</h2>
+      <ul>
+        <li>資料來自 Yahoo Finance 的日資料（含息還原），每個交易日台北時間 16:30 左右由 GitHub 自動更新，不需要開電腦。</li>
+        <li>訊號只用當天收盤（含）以前的資料，最快隔一個交易日成交。「中午」成交價以當天開盤與收盤的中間價估計；整天鎖漲停買不到、鎖跌停賣不掉，會順延。</li>
+        <li>成本：手續費 0.1425%（可設折數）、股票證交稅 0.3%、ETF 證交稅 0.1%。不計最低手續費、滑價與現金利息。</li>
+        <li>強勢股資金平均分給每一檔，可以買零股（不受一張的限制）。</li>
+        <li>股票範圍是<strong>目前仍上市櫃</strong>的普通股，不含已下市公司，強勢股的結果會偏樂觀；歷史上的處置股也沒有排除。</li>
+        <li>大盤開關只看加權指數（不含息）是否在均線之上；0050 對照組從開始日的開盤買進後一直抱著。</li>
+        <li>回測是用過去的資料，參數挑得越細越容易只是背答案。這是研究工具，不構成投資建議。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot muted">
+  資料：Yahoo Finance、臺灣證券交易所、證券櫃檯買賣中心。網站與每日資料更新都在 GitHub 上執行。
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

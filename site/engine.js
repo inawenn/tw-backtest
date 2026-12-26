@@ -1,0 +1,346 @@
+// 台股策略回測引擎：純函式，不碰網路與畫面。瀏覽器的 Web Worker 與 GitHub Actions 的驗證共用這一份。
+// 強勢股輪動的訊號、成交與補位方式對照 tw-trading-dashboard 的 tools/backtest/strong.mjs；
+// 0050 抱住與大盤開關對照同一檔的 etfNav。訊號只用當天收盤（含）以前的資料，最快隔一個交易日成交。
+
+export const FEE = 0.001425, TAX = 0.003, ETF_TAX = 0.001;
+export const WARMUP = 260; // 資料前 260 個交易日只用來算均線與成交值排名，回測最早從這之後開始
+
+export const DEFAULTS = Object.freeze({
+  start: '2019-03-04', end: '', capital: 1_000_000,
+  weight: 100, etfMode: 'hold', rebalance: true,
+  poolMax: 150, moneyMin: 1, priceMin: 15, barsMin: 253,
+  fastMa: 20, slowMa: 60, rankDays: 60, marketMa: 60,
+  pickMax: 5, sectorMax: 0, refill: 'day',
+  stopPct: 15, exitMa: 60, takeProfitPct: 0, trailPct: 0, maxHoldDays: 0, marketExit: false,
+  when: 'noon', etfWhen: 'open', feeDiscount: 1,
+  gateMa: 60, gateCheck: 'week',
+});
+
+export const LIMITS = Object.freeze({
+  capital: [10_000, 1e10], weight: [0, 100], poolMax: [10, 200], moneyMin: [0, 50], priceMin: [10, 5000], barsMin: [0, 1000],
+  fastMa: [0, 240], slowMa: [0, 240], rankDays: [5, 240], marketMa: [0, 240], pickMax: [1, 20], sectorMax: [0, 20],
+  stopPct: [0, 90], exitMa: [0, 240], takeProfitPct: [0, 1000], trailPct: [0, 90], maxHoldDays: [0, 2000],
+  feeDiscount: [0.1, 1], gateMa: [5, 240],
+});
+const CHOICES = { etfMode: ['hold', 'gate', 'cash'], refill: ['day', 'week'], when: ['noon', 'open', 'close'], etfWhen: ['noon', 'open', 'close'], gateCheck: ['week', 'day'] };
+const INTEGER = ['poolMax', 'barsMin', 'fastMa', 'slowMa', 'rankDays', 'marketMa', 'pickMax', 'sectorMax', 'exitMa', 'maxHoldDays', 'gateMa'];
+// 開始、結束日期與資金不屬於策略本身，套用預設方案時保留
+export const ACCOUNT_KEYS = ['start', 'end', 'capital'];
+
+export const PRESETS = Object.freeze([
+  { id: 'v31', name: '強勢股輪動 v3.1（現行規則）', params: {} },
+  { id: 'gate', name: '大盤開關：0050＋季線', params: { weight: 0, etfMode: 'gate' } },
+  { id: 'hold', name: '0050 抱住不動', params: { weight: 0, etfMode: 'hold' } },
+  { id: 'gate80', name: '大盤開關 80%＋強勢股 20%', params: { weight: 20, etfMode: 'gate' } },
+  { id: 'hold80', name: '0050 抱住 80%＋強勢股 20%', params: { weight: 20, etfMode: 'hold' } },
+  { id: 'v30', name: '強勢股輪動 v3.0（不設停損）', params: { stopPct: 0 } },
+]);
+export const REASONS = Object.freeze({ stop: '停損', ma: '跌破均線', tp: '停利', trail: '高點回落', time: '持有到期', market: '大盤轉弱', end: '仍持有' });
+
+export function sanitize(input = {}) {
+  const P = { ...DEFAULTS };
+  for (const [k, v] of Object.entries(input || {})) {
+    if (!(k in DEFAULTS) || v == null || v === '') continue;
+    if (LIMITS[k]) { const n = Number(v); if (Number.isFinite(n)) P[k] = Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], n)); }
+    else if (CHOICES[k]) { if (CHOICES[k].includes(v)) P[k] = v; }
+    else if (typeof DEFAULTS[k] === 'boolean') P[k] = v === true || v === 'true' || v === '1' || v === 1;
+    else if (k === 'start' || k === 'end') { if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) P[k] = String(v); }
+  }
+  for (const k of INTEGER) P[k] = Math.round(P[k]);
+  return P;
+}
+
+export function weekKey(date) {
+  const d = new Date(date + 'T00:00:00Z'), offset = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - offset + 3);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ---------- 資料解碼 ---------- */
+// 網站資料檔格式見 scripts/build-data.mjs：收盤價（×100）逐日差分、開盤與收盤的差、成交值（十萬元）、還原因子分段
+export function decode(raw) {
+  const cal = raw.cal, N = cal.length, num = v => (v == null ? NaN : v);
+  const weekEnd = new Uint8Array(N);
+  for (let t = 0; t < N; t++) weekEnd[t] = t === N - 1 || weekKey(cal[t]) !== weekKey(cal[t + 1]) ? 1 : 0;
+  const stocks = raw.stocks.map((s, idx) => {
+    const len = s.c.length, calMap = new Int32Array(N).fill(-1);
+    let n = 0;
+    for (const v of s.c) if (v !== null) n++;
+    const close = new Float64Array(n), open = new Float64Array(n), adj = new Float64Array(n), money = new Float64Array(n), barCal = new Int32Array(n);
+    let prev = 0, j = 0, fi = 0, factor = 1;
+    for (let k = 0; k < len; k++) {
+      while (fi < s.f.length && s.f[fi][0] <= k) factor = s.f[fi++][1];
+      const v = s.c[k];
+      if (v === null) continue;
+      const cc = j === 0 ? v : prev + v;
+      prev = cc;
+      close[j] = cc / 100; open[j] = (cc + s.o[k]) / 100; adj[j] = close[j] * factor; money[j] = s.m[k] * 1e5;
+      barCal[j] = s.s + k; calMap[s.s + k] = j; j++;
+    }
+    const padj = new Float64Array(n + 1), pmny = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) { padj[i + 1] = padj[i] + adj[i]; pmny[i + 1] = pmny[i] + money[i]; }
+    return { idx, id: s.id, name: s.name || '', sector: s.sector || '', market: s.market || '', b0: s.b0 || 0, n, close, open, adj, money, barCal, cal: calMap, padj, pmny };
+  });
+  return {
+    cal, N, weekEnd, stocks, updated: raw.updated,
+    taiex: Float64Array.from(raw.taiex, num),
+    etf: { open: Float64Array.from(raw.etf.open, num), close: Float64Array.from(raw.etf.close, num), adj: Float64Array.from(raw.etf.adj, num) },
+  };
+}
+
+/* ---------- 共用小工具 ---------- */
+const TICKS = [[10, 0.01], [50, 0.05], [100, 0.1], [500, 0.5], [1000, 1], [Infinity, 5]];
+function roundTick(v, up) {
+  let s = 0.01;
+  for (const [lim, step] of TICKS) if (v < lim) { s = step; break; }
+  const d = Math.max(0, Math.ceil(-Math.log10(s) - 1e-9)), r = (up ? Math.ceil(v / s - 1e-9) : Math.floor(v / s + 1e-9)) * s;
+  return Math.round(r * 10 ** d) / 10 ** d;
+}
+// 漲跌停 10%：開盤（或收盤）就在漲停價買不到、在跌停價賣不掉
+function canFill(st, i, type, when) {
+  const prev = i > 0 ? st.close[i - 1] : NaN, lim = prev > 0 ? { up: roundTick(prev * 1.1, false), down: roundTick(prev * 0.9, true) } : null;
+  const ok = px => px > 0 && (!lim || (type === 'buy' ? px < lim.up : px > lim.down));
+  if (when === 'open') return ok(st.open[i]);
+  if (when === 'close') return ok(st.close[i]);
+  return ok(st.open[i]) || ok(st.close[i]); // 中午：開盤與收盤都鎖住才算整天沒成交
+}
+const rawPx = (st, i, when) => (when === 'open' ? st.open[i] : when === 'close' ? st.close[i] : (st.open[i] + st.close[i]) / 2);
+const adjPx = (st, i, when) => rawPx(st, i, when) * st.adj[i] / st.close[i];
+const sma = (pre, i, k) => (k > 0 && i + 1 >= k ? (pre[i + 1] - pre[i + 1 - k]) / k : NaN);
+const r2 = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+
+// 加權指數在 k 日均線之上（k = 0 表示不看）；均線視窗內缺資料時視為不成立
+function aboveMa(values, k) {
+  const N = values.length, ok = new Uint8Array(N);
+  if (!(k > 0)) return ok.fill(1);
+  let sum = 0, bad = 0;
+  for (let i = 0; i < N; i++) {
+    const v = values[i];
+    if (v > 0) sum += v; else bad++;
+    if (i >= k) { const u = values[i - k]; if (u > 0) sum -= u; else bad--; }
+    if (i >= k - 1 && !bad) ok[i] = v > sum / k ? 1 : 0;
+  }
+  return ok;
+}
+
+// 當天的選股範圍：近 20 個交易日都有成交、股價與 20 日平均成交值達門檻，依成交值由大到小取前 poolMax 名
+function poolAt(M, P, t) {
+  const out = [], minMoney = P.moneyMin * 1e8;
+  for (const st of M.stocks) {
+    const i = st.cal[t];
+    if (i < 19 || st.cal[t - 19] !== i - 19 || st.close[i] < P.priceMin) continue;
+    const am = (st.pmny[i + 1] - st.pmny[i - 19]) / 20;
+    if (am >= minMoney) out.push({ st, i, am });
+  }
+  out.sort((a, b) => b.am - a.am);
+  if (out.length > P.poolMax) out.length = P.poolMax;
+  return out;
+}
+
+function makePasses(P) {
+  return (st, i) => {
+    if (st.b0 + i + 1 < P.barsMin || i < P.rankDays) return false;
+    const a = st.adj[i];
+    if (!(a > st.adj[i - P.rankDays])) return false;
+    const f = P.fastMa > 0 ? sma(st.padj, i, P.fastMa) : null, s = P.slowMa > 0 ? sma(st.padj, i, P.slowMa) : null;
+    if (f !== null && !(a > f)) return false;
+    if (f !== null && s !== null && !(f > s)) return false;
+    if (f === null && s !== null && !(a > s)) return false;
+    if (P.exitMa > 0 && !(a > sma(st.padj, i, P.exitMa))) return false;
+    return true;
+  };
+}
+
+function rankList(M, P, t, held, passes) {
+  return poolAt(M, P, t)
+    .filter(({ st, i }) => !held.has(st) && passes(st, i))
+    .map(({ st, i }) => ({ st, i, v: st.adj[i] / st.adj[i - P.rankDays] }))
+    .sort((a, b) => b.v - a.v);
+}
+
+/* ---------- 強勢股輪動 ---------- */
+function simulateStrong(M, P, S, E, mkt) {
+  const { cal } = M, K = P.pickMax, fee = FEE * P.feeDiscount, sellCost = fee + TAX, when = P.when;
+  const stop = P.stopPct > 0 ? 1 - P.stopPct / 100 : 0, tp = P.takeProfitPct > 0 ? 1 + P.takeProfitPct / 100 : Infinity, trail = P.trailPct > 0 ? 1 - P.trailPct / 100 : 0;
+  const passes = makePasses(P), nav = new Float64Array(E - S + 1), trades = [], sells = new Map();
+  let cash = 1, pos = [], buys = [], act = 0;
+  for (let t = S; t <= E; t++) {
+    let acted = false;
+    for (const [p, why] of sells) {
+      const i = p.st.cal[t];
+      if (i < 0 || !canFill(p.st, i, 'sell', when)) continue;
+      const got = p.units * adjPx(p.st, i, when) * (1 - sellCost);
+      cash += got;
+      trades.push({ id: p.st.id, name: p.st.name, sector: p.st.sector, buyT: p.t - S, buyDate: cal[p.t], buyPx: r2(p.rawEntry), sellDate: cal[t], sellPx: r2(rawPx(p.st, i, when)), days: t - p.t, ret: (got / p.money - 1) * 100, money: p.money, why });
+      pos = pos.filter(q => q !== p); sells.delete(p); acted = true;
+    }
+    if (buys.length) {
+      let eq = cash;
+      for (const p of pos) { const i = p.st.cal[t]; eq += p.units * (i >= 0 ? adjPx(p.st, i, when) : p.last); }
+      const size = eq / K;
+      for (const st of buys) {
+        const i = st.cal[t], money = Math.min(size, cash);
+        if (pos.length >= K || i < 1 || !canFill(st, i, 'buy', when) || money < 1e-9) continue;
+        const x = adjPx(st, i, when);
+        cash -= money;
+        pos.push({ st, t, entry: x, units: money / (1 + fee) / x, money, high: x, last: st.adj[i], rawEntry: rawPx(st, i, when) });
+        acted = true;
+      }
+      buys = [];
+    }
+    if (acted) act++;
+    let v = cash;
+    for (const p of pos) { const i = p.st.cal[t]; if (i >= 0) p.last = p.st.adj[i]; v += p.units * p.last; }
+    nav[t - S] = v;
+    // 收盤後：檢查賣出條件，隔一個交易日成交
+    for (const p of pos) {
+      const i = p.st.cal[t];
+      if (i < 0) continue;
+      const a = p.st.adj[i];
+      if (a > p.high) p.high = a;
+      if (sells.has(p)) continue;
+      const why = stop && a <= p.entry * stop ? 'stop'
+        : trail && a <= p.high * trail ? 'trail'
+          : a >= p.entry * tp ? 'tp'
+            : P.exitMa > 0 && a < sma(p.st.padj, i, P.exitMa) ? 'ma'
+              : P.maxHoldDays > 0 && t - p.t >= P.maxHoldDays ? 'time'
+                : P.marketExit && !mkt[t] ? 'market' : null;
+      if (why) sells.set(p, why);
+    }
+    const slots = K - pos.length + sells.size;
+    if (slots <= 0 || !(P.refill === 'day' || M.weekEnd[t]) || !mkt[t]) continue;
+    const held = new Set(pos.map(p => p.st)), cands = rankList(M, P, t, held, passes);
+    if (P.sectorMax > 0) {
+      const count = new Map(), key = st => st.sector || st.id;
+      for (const p of pos) if (!sells.has(p)) count.set(key(p.st), (count.get(key(p.st)) || 0) + 1);
+      for (const c of cands) {
+        if (buys.length >= slots) break;
+        const k = key(c.st), n = count.get(k) || 0;
+        if (n >= P.sectorMax) continue;
+        count.set(k, n + 1); buys.push(c.st);
+      }
+    } else buys = cands.slice(0, slots).map(c => c.st);
+  }
+  return { nav, trades, act, pos, sells, buys, passes, sellCost };
+}
+
+/* ---------- 0050：抱住、大盤開關或現金 ---------- */
+function simulateEtf(M, P, S, E, mode, gateOk) {
+  const { cal, etf, weekEnd } = M, nav = new Float64Array(E - S + 1), switches = [];
+  if (mode === 'cash') return { nav: nav.fill(1), act: 0, switches, holding: false, want: false };
+  const fee = FEE * P.feeDiscount, when = P.etfWhen, check = t => P.gateCheck === 'day' || weekEnd[t];
+  const raw = t => (when === 'open' ? etf.open[t] : when === 'close' ? etf.close[t] : (etf.open[t] + etf.close[t]) / 2);
+  let want = mode === 'hold';
+  if (mode === 'gate') { let k = S - 1; while (k > 0 && !check(k)) k--; want = !!gateOk[k]; }
+  let cash = 1, u = 0, act = 0, last = 1;
+  for (let t = S; t <= E; t++) {
+    const c = etf.close[t], a = etf.adj[t], x = c > 0 && a > 0 ? raw(t) * a / c : NaN;
+    if (x > 0 && want && !u) { u = cash * (1 - fee) / x; cash = 0; act++; switches.push({ date: cal[t], action: 'buy', px: r2(raw(t)) }); }
+    else if (x > 0 && !want && u) { cash = u * x * (1 - fee - ETF_TAX); u = 0; act++; switches.push({ date: cal[t], action: 'sell', px: r2(raw(t)) }); }
+    nav[t - S] = a > 0 ? cash + u * a : last;
+    last = nav[t - S];
+    if (mode === 'gate' && check(t)) want = !!gateOk[t];
+  }
+  return { nav, act, switches, holding: u > 0, want };
+}
+
+/* ---------- 統計 ---------- */
+const yearsBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / (365.25 * 864e5);
+function stats(nav, dates) {
+  const n = nav.length;
+  let peak = 1, pk = -1, mdd = 0, from = -1, to = -1;
+  for (let k = 0; k < n; k++) {
+    const v = nav[k];
+    if (v > peak) { peak = v; pk = k; }
+    const dd = 1 - v / peak;
+    if (dd > mdd) { mdd = dd; from = pk; to = k; }
+  }
+  let back = -1;
+  if (to >= 0) { const level = from >= 0 ? nav[from] : 1; for (let k = to + 1; k < n; k++) if (nav[k] >= level) { back = k; break; } }
+  const mult = nav[n - 1], years = yearsBetween(dates[0], dates[n - 1]);
+  return { mult, cagr: years >= 0.25 ? mult ** (1 / years) - 1 : null, mdd, ddFrom: to >= 0 ? (from >= 0 ? dates[from] : dates[0]) : null, ddTo: to >= 0 ? dates[to] : null, ddBack: back >= 0 ? dates[back] : null, years };
+}
+function yearly(dates, series) {
+  const rows = [];
+  let prev = -1;
+  for (let k = 0; k < dates.length; k++) {
+    const y = dates[k].slice(0, 4);
+    if (k < dates.length - 1 && dates[k + 1].slice(0, 4) === y) continue;
+    const row = { year: y, from: dates[prev + 1], to: dates[k] };
+    for (const [key, nav] of Object.entries(series)) if (nav) row[key] = nav[k] / (prev >= 0 ? nav[prev] : 1) - 1;
+    rows.push(row); prev = k;
+  }
+  return rows;
+}
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function tradeStats(trades) {
+  const win = trades.filter(t => t.ret > 0), loss = trades.filter(t => t.ret <= 0), mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  return {
+    count: trades.length, winRate: trades.length ? win.length / trades.length : null,
+    avgWin: mean(win.map(t => t.ret)), avgLoss: mean(loss.map(t => t.ret)), avgRet: mean(trades.map(t => t.ret)),
+    medWinDays: median(win.map(t => t.days)), medLossDays: median(loss.map(t => t.days)),
+    best: trades.length ? Math.max(...trades.map(t => t.ret)) : null, worst: trades.length ? Math.min(...trades.map(t => t.ret)) : null,
+  };
+}
+
+/* ---------- 主程式 ---------- */
+export function run(M, input) {
+  const started = Date.now(), P = sanitize(input), { cal, N } = M;
+  let S = cal.findIndex(d => d >= P.start);
+  if (S < 0) S = N - 1;
+  S = Math.min(N - 1, Math.max(WARMUP, S));
+  let E = N - 1;
+  if (P.end) while (E > S && cal[E] > P.end) E--;
+  const n = E - S + 1, w = P.weight / 100, dates = cal.slice(S, E + 1);
+  const mkt = aboveMa(M.taiex, P.marketMa), gate = aboveMa(M.taiex, P.gateMa);
+  const strong = w > 0 ? simulateStrong(M, P, S, E, mkt) : null;
+  const etf = w < 1 ? simulateEtf(M, P, S, E, P.etfMode, gate) : null;
+  const bench = simulateEtf(M, { ...P, etfWhen: 'open' }, S, E, 'hold', gate);
+
+  // 兩類資金合併：每年最後交易日調回原比例（可關閉）。scale[k]＝當天 1 單位強勢股淨值對應總資金的比例
+  const nav = new Float64Array(n), scale = new Float64Array(n);
+  if (!etf) { nav.set(strong.nav); scale.fill(1); }
+  else if (!strong) nav.set(etf.nav);
+  else {
+    let base = 1, pa = 1, pb = 1;
+    for (let k = 0; k < n; k++) {
+      nav[k] = base * (w * strong.nav[k] / pa + (1 - w) * etf.nav[k] / pb);
+      scale[k] = base * w / pa;
+      if (P.rebalance && k + 1 < n && dates[k].slice(0, 4) !== dates[k + 1].slice(0, 4)) { base = nav[k]; pa = strong.nav[k]; pb = etf.nav[k]; }
+    }
+  }
+  const st = stats(nav, dates), cap = P.capital;
+  const out = {
+    params: P, dates, latest: E === N - 1, lastDate: cal[N - 1], dataFirst: cal[WARMUP],
+    nav, bench: bench.nav, strongNav: strong && etf ? strong.nav : null, etfNav: strong && etf ? etf.nav : null,
+    stats: st, benchStats: stats(bench.nav, dates),
+    strongStats: strong ? stats(strong.nav, dates) : null, etfStats: etf ? stats(etf.nav, dates) : null,
+    yearly: yearly(dates, { total: nav, strong: strong && etf ? strong.nav : null, etf: strong && etf ? etf.nav : null, bench: bench.nav }),
+    actPerYear: st.years > 0 ? ((strong?.act || 0) + (etf?.act || 0)) / st.years : null,
+    trades: [], tradeStats: null, holdings: [], next: null, ranking: [], etf: null,
+  };
+  if (strong) {
+    out.trades = strong.trades.map(t => ({ ...t, money: t.money * scale[t.buyT] * cap, pnl: t.money * scale[t.buyT] * cap * t.ret / 100 }));
+    out.tradeStats = tradeStats(strong.trades);
+    const endScale = scale[n - 1] * cap;
+    out.holdings = strong.pos.map(p => {
+      const i = p.st.cal[E] >= 0 ? p.st.cal[E] : p.st.barCal.findLastIndex(c => c <= E), lastRaw = p.st.close[i], k = lastRaw / p.st.adj[i];
+      const line = P.exitMa > 0 ? sma(p.st.padj, i, P.exitMa) : NaN, hard = P.stopPct > 0 ? p.entry * (1 - P.stopPct / 100) : NaN;
+      const stopAdj = Math.max(Number.isFinite(hard) ? hard : -Infinity, Number.isFinite(line) ? line : -Infinity);
+      const ret = (p.units * p.last * (1 - strong.sellCost) / p.money - 1) * 100;
+      return {
+        id: p.st.id, name: p.st.name, sector: p.st.sector, buyDate: cal[p.t], buyPx: r2(p.rawEntry), lastPx: r2(lastRaw), days: E - p.t, ret,
+        stopPx: Number.isFinite(stopAdj) ? r2(stopAdj * k) : null, value: p.units * p.last * endScale, pnl: p.money * scale[p.t - S] * cap * ret / 100,
+        selling: strong.sells.has(p) ? strong.sells.get(p) : null,
+      };
+    });
+    out.next = { sells: [...strong.sells].map(([p, why]) => ({ id: p.st.id, name: p.st.name, why })), buys: strong.buys.map(s => ({ id: s.id, name: s.name })), marketOk: !!mkt[E] };
+    const held = new Set(strong.pos.map(p => p.st));
+    out.ranking = rankList(M, P, E, new Set(), strong.passes).slice(0, 15).map(({ st, i, v }) => ({
+      id: st.id, name: st.name, sector: st.sector, ret: (v - 1) * 100, close: r2(st.close[i]), held: held.has(st),
+    }));
+  }
+  if (etf) out.etf = { mode: P.etfMode, switches: etf.switches, holding: etf.holding, want: etf.want, gateOk: !!gate[E] };
+  out.ms = Date.now() - started;
+  return out;
+}
