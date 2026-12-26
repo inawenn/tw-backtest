@@ -43,7 +43,7 @@ jobs:
           path: .cache
           key: yahoo-${{ github.run_id }}
 
-      - name: 用預設方案驗證回測引擎
+      - name: 和研究文件對照，驗證回測引擎
         run: node scripts/verify.mjs
 
       - uses: actions/configure-pages@v5
