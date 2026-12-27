@@ -69,6 +69,8 @@ function buildForm() {
     for (const f of g.fields) set.append(fieldRow(f));
     (k === 0 ? form : more).append(set);
   });
+  // 改了會自動重算；手機上結果在表單下面看不到，所以另外放一個按鈕，算完捲到結果
+  form.append(el('div', { class: 'runbar' }, el('button', { type: 'button', id: 'runBtn', class: 'primary' }, '開始回測'), el('span', { id: 'runNote', class: 'run-note', 'aria-live': 'polite' })));
   form.append(more);
 }
 function fieldRow(f) {
@@ -90,6 +92,7 @@ function fieldRow(f) {
     row.append(el('label', { for: id }, f.label), ctl);
   }
   if (f.help) row.append(el('div', { class: 'help' }, f.help));
+  if (f.type === 'date') row.append(el('div', { class: 'field-error', id: 'err_' + f.key, hidden: '' }));
   return row;
 }
 function fillForm() {
@@ -171,16 +174,50 @@ worker.onmessage = ({ data }) => {
     setStatus('');
     last = data.result;
     render(last);
+    const narrow = window.matchMedia('(max-width: 900px)').matches;
+    setRunNote(`已算好：${fmtDate(last.dates[0])} → ${fmtDate(last.dates.at(-1))}${narrow ? '　<button type="button" class="link" data-go="results">看結果 ↓</button>' : ''}`);
+    if (scrollOnResult) { scrollOnResult = false; if (narrow) $('results').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   } else if (data.type === 'error') {
     setStatus(`出了點問題：${data.message}`, 'error');
+    setRunNote('出了點問題，看下面的訊息');
   }
 };
-function requestRun(delay = 250) {
+let scrollOnResult = false;
+function setRunNote(html) { const n = $('runNote'); if (n) n.innerHTML = html; }
+
+// 日期檢查：超出資料範圍（例如年份打成 2066）或還沒填完整時不重算，在欄位下面說明，不要默默算出一天的結果
+function dateErrors() {
+  const errs = {};
+  for (const k of ['start', 'end']) if ($('f_' + k)?.validity.badInput) errs[k] = '還沒填完整';
+  if (info) {
+    const lo = info.minStart, hi = info.lastDate, range = v => `要在 ${fmtDate(lo)} 到 ${fmtDate(hi)} 之間，現在是 ${fmtDate(v)}`;
+    if (!errs.start && P.start && (P.start < lo || P.start > hi)) errs.start = range(P.start);
+    if (!errs.end && P.end && (P.end < lo || P.end > hi)) errs.end = range(P.end);
+    if (!errs.start && !errs.end && P.end && P.end <= P.start) errs.end = '要比開始日期晚';
+  }
+  for (const k of ['start', 'end']) {
+    const box = $('err_' + k), inp = $('f_' + k), msg = errs[k] ? `${k === 'start' ? '開始' : '結束'}日期${errs[k]}` : '';
+    if (box) { box.textContent = msg; box.hidden = !msg; }
+    if (inp) inp.toggleAttribute('aria-invalid', !!msg);
+  }
+  return Object.keys(errs).map(k => `${k === 'start' ? '開始' : '結束'}日期${errs[k]}`);
+}
+function requestRun(delay = 250, saveHash = false) {
   clearTimeout(runTimer);
   runTimer = setTimeout(() => {
     if (!info) return;
+    const errs = dateErrors();
+    if (errs.length) {
+      setStatus(`${errs.join('；')}。改好就會重算${last ? '（下面還是上一次的結果）' : ''}。`, 'error');
+      setRunNote('日期有誤，還沒重算');
+      if (scrollOnResult) { const k = ['start', 'end'].find(x => $('f_' + x)?.hasAttribute('aria-invalid')); if (k) $('f_' + k).focus(); }
+      scrollOnResult = false;
+      return;
+    }
+    if (saveHash) writeHash();
     runId++;
     setStatus('計算中…', 'busy');
+    setRunNote('計算中…');
     worker.postMessage({ type: 'run', id: runId, params: P });
   }, delay);
 }
@@ -427,8 +464,7 @@ function onFormChange() {
   presetId = matchPreset(P);
   $('preset').value = presetId;
   updateVisibility();
-  writeHash();
-  requestRun();
+  requestRun(400, true); // 日期正確才寫進網址並重算；打字中途的日期先不檢查
 }
 function init() {
   fillPresetSelect();
@@ -438,6 +474,12 @@ function init() {
   fillForm();
   $('form').addEventListener('change', onFormChange);
   $('form').addEventListener('submit', e => e.preventDefault());
+  $('runBtn').addEventListener('click', () => {
+    P = readForm(); presetId = matchPreset(P); $('preset').value = presetId; updateVisibility();
+    scrollOnResult = true;
+    requestRun(0, true);
+  });
+  $('runNote').addEventListener('click', e => { if (e.target.closest('[data-go=results]')) $('results').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   $('preset').addEventListener('change', e => {
     if (e.target.value === 'custom') return;
     applyPreset(e.target.value);

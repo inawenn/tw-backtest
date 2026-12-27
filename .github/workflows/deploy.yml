@@ -34,10 +34,10 @@ jobs:
           key: yahoo-${{ github.run_id }}
           restore-keys: yahoo-
 
-      # 外資買賣超逐日累積在 .cache/foreign：改程式或手動執行時多花一點時間補歷史，每天的排程只補一段
+      # 外資買賣超逐日累積在 .cache/foreign：每天的排程補 15 分鐘、手動執行補 25 分鐘；改程式推上來時只補 4 分鐘，網站才不用等很久
       - name: 下載歷史資料並整理
         env:
-          FOREIGN_BUDGET_MIN: ${{ github.event_name == 'schedule' && '12' || '25' }}
+          FOREIGN_BUDGET_MIN: ${{ github.event_name == 'workflow_dispatch' && '25' || (github.event_name == 'schedule' && '15' || '4') }}
         run: node scripts/build-data.mjs
 
       - name: 保存這次下載的資料
