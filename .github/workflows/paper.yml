@@ -33,12 +33,12 @@ jobs:
       - name: 結算今天的模擬單、排出下一個交易日的模擬單
         run: node scripts/paper.mjs
 
-      # 改程式時多跑一次檢查：把最近 80 個交易日當成每天各跑一次，和回測比對；結果在這次執行的註記，不寫進 paper/
-      - name: 檢查：重播最近 80 個交易日
+      # 改程式時多跑一次檢查：把最近 250 個交易日（約一年）當成每天各跑一次，和回測比對；結果在這次執行的註記，不寫進 paper/
+      - name: 檢查：重播最近 250 個交易日
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           PAPER_DIR: ${{ runner.temp }}/replay
-          PAPER_REPLAY_DAYS: '80'
+          PAPER_REPLAY_DAYS: '250'
         run: |
           mkdir -p "$PAPER_DIR"
           cp paper/config.json paper/holidays.json "$PAPER_DIR/"

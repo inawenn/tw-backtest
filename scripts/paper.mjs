@@ -567,6 +567,13 @@ async function replay(days) {
   writeJson('state.json', state);
   writeText('orders.csv', ordersCsv(state));
 
+  // 每分鐘資料只查得到最近幾天，重播多半用估計價：另外試查最新一天的 12:00 價格，確定查價那段能用
+  const probe = [];
+  for (const id of ['0050', '2330']) {
+    const t = M.N - 1, q = await noonPrice(id, '上市', M.cal[t]), st = ctx.byId.get(id), i = st ? st.cal[t] : -1;
+    const day = id === '0050' ? `開 ${r2(M.etf.open[t])} 收 ${r2(M.etf.close[t])}` : i >= 0 ? `開 ${r2(st.open[i])} 收 ${r2(st.close[i])}` : '';
+    probe.push(`${id} ${M.cal[t]} 12:00 ${q ? `${q.px}（${q.minute}）` : '查不到'}，當天${day}`);
+  }
   const s = state.summary, b = s.backtest, O = state.orders, base = s.start.total;
   const fmt = v => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
   const count = pot => Object.entries(O.filter(o => o.pot === pot).reduce((c, o) => ({ ...c, [o.status]: (c[o.status] || 0) + 1 }), {})).map(([k, v]) => `${STATUS[k]} ${v}`).join('、') || '沒有';
@@ -578,7 +585,9 @@ async function replay(days) {
     s.match ? `買進比對：回測 ${s.match.backtestBuys}、模擬 ${s.match.paperBuys}、相同 ${s.match.same}；只有回測：${s.match.onlyBacktest.join(' ') || '無'}；只有模擬：${s.match.onlyPaper.join(' ') || '無'}；下一天的單和回測一樣：${s.match.nextSame}` : '',
     `0050 回測換手：${(state.backtest?.etfSwitches || []).map(w => `${w.date} ${w.action} ${w.px}`).join('、') || '無'}；模擬：${O.filter(o => o.pot === 'etf' && o.status === 'filled').map(o => `${o.fillDate} ${o.side} ${o.px}`).join('、') || '無'}`,
     `股利入帳 ${state.events.length} 筆共 ${fmt(state.events.reduce((x, e) => x + e.amount, 0))} 元；持有：${s.holdings.map(h => `${h.id} ${h.shares} 股`).join('、') || '無'}${s.etf.shares ? `、0050 ${s.etf.shares} 股` : ''}`,
+    `查價測試：${probe.join('；')}`,
   ]);
+  if (state.events.length) annotate('notice', `重播的股利入帳（${state.events.length} 筆）`, state.events.slice(-20).map(e => `${e.date} ${e.id} ${e.name} ${e.amount} 元`));
   const bt = new Map((state.backtest?.trades || []).map(x => [`${x.id}@${x.buyDate}`, x]));
   const rows = O.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').map(o => {
     const sell = O.find(x => x.pot === 'strong' && x.side === 'sell' && x.status === 'filled' && x.id === o.id && x.buyDate === o.fillDate), x = bt.get(`${o.id}@${o.fillDate}`);
