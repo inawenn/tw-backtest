@@ -344,3 +344,6 @@ export function run(M, input) {
   out.ms = Date.now() - started;
   return out;
 }
+
+// 模擬下單紀錄（scripts/paper.mjs）用同一套選股、漲跌停與均線判斷
+export { aboveMa, canFill, makePasses, poolAt, rankList, roundTick, sma };

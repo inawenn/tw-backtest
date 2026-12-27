@@ -1,0 +1,49 @@
+name: 模擬下單紀錄
+
+# 只記錄程式「會怎麼下單」，不會送出任何真實委託，也不需要任何券商帳號、憑證或金鑰。
+on:
+  workflow_run:                 # 每天更新資料並部署完回測網站之後
+    workflows: ['更新資料並部署網站']
+    types: [completed]
+  schedule:
+    - cron: '0 13 * * 1-5'      # 台北 21:00 補跑：資料晚到，或傍晚那次在等持股的當天資料
+  push:
+    branches: [main]
+    paths: ['scripts/paper.mjs', '.github/workflows/paper.yml', 'paper/config.json']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 結算今天的模擬單、排出下一個交易日的模擬單
+        run: node scripts/paper.mjs
+
+      # 失敗時也存檔：paper/run.json 會寫下錯誤原因
+      - name: 存進 GitHub（每天的單在成交前就有時間記錄，事後改不了）
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add paper
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "模擬下單紀錄 $(TZ=Asia/Taipei date '+%F %H:%M')"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push && exit 0
+            sleep 5
+          done
+          exit 1

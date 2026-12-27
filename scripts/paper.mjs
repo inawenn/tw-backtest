@@ -1,0 +1,535 @@
+// 模擬下單紀錄：每個交易日收盤後在 GitHub Actions 上跑（不在個人電腦上跑，也不會送出任何真實委託）。
+// 依強勢股輪動 v3.1 與大盤開關（0050）的規則，替一個模擬帳戶排出下一個交易日要下的單，
+// 隔天收盤後用 Yahoo 每分鐘資料記下 12:00 的實際成交價（0050 用開盤價），並和同一段期間的回測比較。
+// 規則、漲跌停判斷與選股都直接用 site/engine.js，和回測網站同一份。
+// 用法：node scripts/paper.mjs（帳戶金額在 paper/config.json；紀錄寫在 paper/）
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, canFill, makePasses, rankList, roundTick, sma } from '../site/engine.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = path.join(ROOT, 'paper');
+const REPO = process.env.GITHUB_REPOSITORY || 'inawenn/tw-backtest';
+const [OWNER, NAME] = REPO.split('/');
+const SITE = process.env.PAPER_SITE || `https://${OWNER}.github.io/${NAME}/`;
+const EVENT = process.env.GITHUB_EVENT_NAME || 'local';
+const YAHOO = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const P = sanitize({});           // 強勢股輪動 v3.1：和回測網站的預設方案相同，參數不調
+const K = P.pickMax;
+const WAIT_UNTIL = '20:45';       // 持股的當天資料還沒到齊時，傍晚那次先不記，等 21:00 那次
+const RUNS_KEEP = 120;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const r2 = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+const money = v => Math.round(v);
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const weekday = d => new Date(d + 'T00:00:00Z').getUTCDay();
+const pct = v => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const taipei = iso => new Date(Date.parse(iso) + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+function taipeiNow() {
+  const s = new Date(Date.now() + 8 * 3600e3).toISOString();
+  return { date: s.slice(0, 10), hm: s.slice(11, 16) };
+}
+
+const readJson = (name, fallback) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, name), 'utf8')); } catch { return fallback; } };
+const writeText = (name, text) => fs.writeFileSync(path.join(DIR, name), text);
+const writeJson = (name, v) => writeText(name, JSON.stringify(v, null, 1) + '\n');
+
+async function getJson(url, { tries = 3, timeout = 30000 } = {}) {
+  let err = null;
+  for (let a = 0; a < tries; a++) {
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(timeout) });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      err = e;
+      if (a + 1 < tries) await sleep(1500 * (a + 1));
+    }
+  }
+  throw err;
+}
+
+/* ---------- 交易日曆：平日扣掉證交所公告的休市日 ---------- */
+async function loadHolidays(now, notes) {
+  const saved = readJson('holidays.json', { closed: [], years: [] });
+  const closed = new Set(saved.closed || []), years = new Set(saved.years || []);
+  const y = Number(now.date.slice(0, 4));
+  let changed = false;
+  for (const year of [y, y + 1]) {
+    try {
+      const body = await getJson(`https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=${year}0101&response=json`, { tries: 2, timeout: 15000 });
+      const rows = body?.stat === 'ok' && Array.isArray(body.data) ? body.data : [];
+      if (!rows.length) continue;
+      for (const row of rows) {
+        const d = String(row?.[0] || '').trim(), name = String(row?.[1] || '');
+        // 名稱含「交易日」的是開始／最後交易日，照常交易
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || /交易日/.test(name) || closed.has(d)) continue;
+        closed.add(d); changed = true;
+      }
+      if (!years.has(String(year))) { years.add(String(year)); changed = true; }
+    } catch (e) {
+      if (!years.has(String(year))) notes.push(`證交所 ${year} 年休市表沒抓到（${e.message}），暫時只排除週末`);
+    }
+  }
+  if (changed) writeJson('holidays.json', { source: saved.source || '證交所市場開休市日期', years: [...years].sort(), closed: [...closed].sort() });
+  return closed;
+}
+const isTradingDay = (d, closed) => { const w = weekday(d); return w >= 1 && w <= 5 && !closed.has(d); };
+function nextTradingDay(d, closed) {
+  let x = d;
+  for (let k = 0; k < 40; k++) { x = addDays(x, 1); if (isTradingDay(x, closed)) return x; }
+  return addDays(d, 1);
+}
+
+/* ---------- 資料：直接用回測網站已部署的資料檔 ---------- */
+async function loadMarket(now, closed) {
+  // 部署剛完成時 Pages 可能還是舊檔：由部署觸發、今天是交易日而資料還沒到今天時，等一下再看
+  const expect = EVENT === 'workflow_run' && isTradingDay(now.date, closed) && now.hm >= '15:00' ? now.date : null;
+  let meta = null;
+  for (let a = 0; a < 6; a++) {
+    meta = await getJson(`${SITE}data/meta.json?t=${Date.now()}`);
+    if (!expect || meta?.lastDate >= expect || a === 5) break;
+    await sleep(30000);
+  }
+  if (!meta?.lastDate) throw new Error('讀不到回測網站資料的日期（data/meta.json）');
+  const r = await fetch(`${SITE}data/market.json.gz?v=${encodeURIComponent(meta.version || Date.now())}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(180000) });
+  if (!r.ok) throw new Error(`下載回測網站資料失敗：HTTP ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  let text;
+  try { text = zlib.gunzipSync(buf).toString('utf8'); } catch { text = buf.toString('utf8'); }
+  return { M: decode(JSON.parse(text)), meta };
+}
+
+/* ---------- 12:00 的實際成交價：Yahoo 每分鐘資料（約一週內查得到） ---------- */
+const noonCache = new Map();
+function pickNoon(res, date) {
+  const ts = res.timestamp || [], q = res.indicators?.quote?.[0] || {}, bars = [];
+  for (let k = 0; k < ts.length; k++) {
+    const s = new Date((Number(ts[k]) + 8 * 3600) * 1000).toISOString();
+    if (s.slice(0, 10) === date) bars.push({ hm: s.slice(11, 16), open: Number(q.open?.[k]), close: Number(q.close?.[k]) });
+  }
+  const at = bars.find(b => b.hm === '12:00' && b.open > 0);
+  if (at) return { px: r2(at.open), minute: '12:00' };
+  const before = bars.filter(b => b.hm >= '11:30' && b.hm < '12:00' && b.close > 0).at(-1);
+  if (before) return { px: r2(before.close), minute: before.hm };
+  const after = bars.find(b => b.hm > '12:00' && b.hm <= '12:30' && b.open > 0);
+  if (after) return { px: r2(after.open), minute: after.hm };
+  return null;
+}
+async function noonPrice(id, market, date) {
+  const sym = `${id}${market === '上櫃' ? '.TWO' : '.TW'}`, key = `${sym}@${date}`;
+  if (noonCache.has(key)) return noonCache.get(key);
+  const p1 = Math.floor(Date.parse(`${date}T09:00:00+08:00`) / 1000), p2 = Math.floor(Date.parse(`${date}T13:35:00+08:00`) / 1000);
+  let out = null;
+  for (const host of YAHOO) {
+    try {
+      const body = await getJson(`${host}/v8/finance/chart/${encodeURIComponent(sym)}?interval=1m&period1=${p1}&period2=${p2}`, { tries: 2 });
+      const res = body?.chart?.result?.[0];
+      if (res?.timestamp?.length) { out = pickNoon(res, date); break; }
+    } catch { /* 換另一台主機再試 */ }
+  }
+  noonCache.set(key, out);
+  return out;
+}
+
+/* ---------- 共用 ---------- */
+function makeCtx(M, closed, now) {
+  return {
+    M, closed, now, runAt: new Date().toISOString(), notes: [],
+    dateIdx: new Map(M.cal.map((d, i) => [d, i])), byId: new Map(M.stocks.map(s => [s.id, s])),
+    mkt: aboveMa(M.taiex, P.marketMa), gate: aboveMa(M.taiex, P.gateMa), passes: makePasses(P),
+  };
+}
+// 最新一天是不是該週最後交易日，要看休市表；更早的日子看實際的交易日
+const isWeekEnd = (ctx, t) => (t < ctx.M.N - 1 ? !!ctx.M.weekEnd[t] : weekKey(nextTradingDay(ctx.M.cal[t], ctx.closed)) !== weekKey(ctx.M.cal[t]));
+function barAt(st, t) {
+  const i = st.cal[t];
+  if (i >= 0) return i;
+  for (let j = st.n - 1; j >= 0; j--) if (st.barCal[j] <= t) return j;
+  return -1;
+}
+function etfClose(M, t) { for (let k = t; k >= 0; k--) if (M.etf.close[k] > 0) return M.etf.close[k]; return 0; }
+function strongValue(ctx, state, t) {
+  let v = state.strong.cash;
+  for (const p of state.strong.positions) {
+    const st = ctx.byId.get(p.id), i = st ? barAt(st, t) : -1;
+    v += p.shares * (i >= 0 ? st.close[i] : p.lastPx || p.buyPx);
+  }
+  return v;
+}
+const etfValue = (ctx, state, t) => state.etf.cash + state.etf.shares * etfClose(ctx.M, t);
+const pendingOf = (state, pot, side) => state.orders.filter(o => o.status === 'pending' && o.pot === pot && (!side || o.side === side));
+
+// 每張單一個編號（訊號日＋類別＋買賣＋代號），同一張單只記一次：以後真的下單時，這就是防止重複送單的依據
+function addOrder(ctx, state, o) {
+  const no = `${o.signalDate.replaceAll('-', '')}-${o.pot}-${o.side}-${o.id}`;
+  if (state.orders.some(x => x.no === no)) return null;
+  const execAt = `${o.execDate}T${o.when === 'open' ? '09:00' : '12:00'}:00+08:00`;
+  const order = { no, ...o, status: 'pending', createdAt: ctx.runAt, late: Date.parse(ctx.runAt) > Date.parse(execAt) };
+  state.orders.push(order);
+  return order;
+}
+
+// 除息日在 (from, to] 之間的每股現金股利：由還原因子的跳動推回
+function divsPerShare(close, adj, from, to) {
+  let d = 0;
+  for (let i = Math.max(1, from + 1); i <= to; i++) {
+    const c0 = close[i - 1], c1 = close[i], a0 = adj[i - 1], a1 = adj[i];
+    if (!(c0 > 0 && c1 > 0 && a0 > 0 && a1 > 0)) continue;
+    const r = 1 - (a0 / c0) / (a1 / c1);
+    if (r > 5e-4 && r < 0.5) d += c0 * r;
+  }
+  return d;
+}
+function settleStrongDivs(ctx, state, p, t) {
+  const st = ctx.byId.get(p.id), b = ctx.dateIdx.get(p.buyDate);
+  if (!st || b == null) return;
+  const ib = st.cal[b], i = barAt(st, t);
+  if (ib < 0 || i <= ib) return;
+  const total = money(p.shares * divsPerShare(st.close, st.adj, ib, i)), delta = total - (p.divs || 0);
+  if (!delta) return;
+  state.strong.cash = r2(state.strong.cash + delta); p.divs = total;
+  state.events.push({ date: ctx.M.cal[t], pot: 'strong', id: p.id, name: p.name, amount: delta, note: '現金股利入帳（依除息換算）' });
+}
+function settleEtfDivs(ctx, state, t) {
+  const E = state.etf, b = ctx.dateIdx.get(E.buyDate);
+  if (!(E.shares > 0) || b == null || t <= b) return;
+  const total = money(E.shares * divsPerShare(ctx.M.etf.close, ctx.M.etf.adj, b, t)), delta = total - (E.divs || 0);
+  if (!delta) return;
+  E.cash = r2(E.cash + delta); E.divs = total;
+  state.events.push({ date: ctx.M.cal[t], pot: 'etf', id: '0050', name: '元大台灣50', amount: delta, note: '現金股利入帳（依除息換算）' });
+}
+
+/* ---------- 大盤開關：每週最後交易日收盤，加權指數在 60 日季線之上持有 0050，否則換成現金 ---------- */
+function gateInfo(ctx, k) {
+  const { M } = ctx;
+  let s = 0, n = 0;
+  for (let j = Math.max(0, k - P.gateMa + 1); j <= k; j++) if (M.taiex[j] > 0) { s += M.taiex[j]; n++; }
+  return { date: M.cal[k], close: r2(M.taiex[k]), ma: n ? r2(s / n) : null, on: !!ctx.gate[k] };
+}
+function decideGate(ctx, state, k, signalT, prefix = '') {
+  const E = state.etf, info = gateInfo(ctx, k), want = info.on, date = ctx.M.cal[signalT];
+  E.decidedWeek = weekKey(info.date); E.gate = info;
+  if (want === E.want || !(state.config.etfCapital > 0)) { E.want = want; return; }
+  E.want = want;
+  for (const o of pendingOf(state, 'etf')) { o.status = 'cancelled'; o.note = '大盤開關又改回來，取消'; }
+  if (want === (E.shares > 0)) return;
+  const close = ctx.M.etf.close[signalT];
+  addOrder(ctx, state, {
+    pot: 'etf', side: want ? 'buy' : 'sell', id: '0050', name: '元大台灣50', market: '上市', when: 'open',
+    signalDate: date, execDate: nextTradingDay(date, ctx.closed), prevClose: r2(close),
+    budget: want ? money(E.cash) : null, planShares: want ? Math.floor(E.cash / (close * (1 + FEE))) : E.shares,
+    why: `${prefix}${info.date} 加權指數 ${info.close} ${want ? '站上' : '跌破'}季線 ${info.ma}`,
+  });
+}
+
+/* ---------- 強勢股輪動 v3.1 ---------- */
+function planStrongBuys(ctx, state, t) {
+  const { M } = ctx, S = state.strong, date = M.cal[t];
+  for (const o of pendingOf(state, 'strong', 'buy')) { o.status = 'cancelled'; o.note = '沒有在預定日處理，取消'; }
+  if (!(state.config.strongCapital > 0)) return;
+  const slots = K - S.positions.length + pendingOf(state, 'strong', 'sell').length;
+  if (slots <= 0) return;
+  if (!ctx.mkt[t]) { ctx.notes.push(`${date} 加權指數在季線下，強勢股只賣不買`); return; }
+  const held = new Set(S.positions.map(p => ctx.byId.get(p.id)).filter(Boolean));
+  const cands = rankList(M, P, t, held, ctx.passes).slice(0, slots);
+  if (!cands.length) return;
+  const budget = strongValue(ctx, state, t) / K, execDate = nextTradingDay(date, ctx.closed);
+  cands.forEach((c, k) => addOrder(ctx, state, {
+    pot: 'strong', side: 'buy', id: c.st.id, name: c.st.name, market: c.st.market, when: 'noon',
+    signalDate: date, execDate, prevClose: r2(c.st.close[c.i]),
+    budget: money(budget), planShares: Math.floor(budget / (c.st.close[c.i] * (1 + FEE))),
+    why: `未持有的股票中排名第 ${k + 1}，近 ${P.rankDays} 日 ${pct((c.v - 1) * 100)}`,
+  }));
+}
+function checkExits(ctx, state, t) {
+  const date = ctx.M.cal[t];
+  for (const p of state.strong.positions) {
+    const st = ctx.byId.get(p.id), i = st ? st.cal[t] : -1;
+    if (i < 0) continue;
+    p.lastPx = r2(st.close[i]); p.lastDate = date;
+    const b = ctx.dateIdx.get(p.buyDate), ib = b == null ? -1 : st.cal[b];
+    if (ib < 0) continue;
+    // 停損價：買價 −15% 與 60 日線取高者，用還原價判斷（除息不會誤觸）
+    const entry = p.buyPx * st.adj[ib] / st.close[ib], a = st.adj[i], line = sma(st.padj, i, P.exitMa), hard = entry * (1 - P.stopPct / 100), k = st.close[i] / a;
+    p.stopPx = r2(Math.max(hard, Number.isFinite(line) ? line : 0) * k);
+    p.ma60 = Number.isFinite(line) ? r2(line * k) : null;
+    if (pendingOf(state, 'strong', 'sell').some(o => o.id === p.id)) continue;
+    const why = a <= hard ? 'stop' : Number.isFinite(line) && a < line ? 'ma' : null;
+    if (!why) continue;
+    addOrder(ctx, state, {
+      pot: 'strong', side: 'sell', id: p.id, name: p.name, market: p.market, when: 'noon',
+      signalDate: date, execDate: nextTradingDay(date, ctx.closed), prevClose: p.lastPx, shares: p.shares, reason: why,
+      why: why === 'stop' ? `收盤 ${p.lastPx} 跌到買價 ${p.buyPx} 的 −${P.stopPct}%` : `收盤 ${p.lastPx} 跌破 60 日線 ${p.ma60}`,
+    });
+  }
+}
+
+/* ---------- 成交 ---------- */
+// 中午單：有 12:00 實際價就用它（在漲停價買不到、在跌停價賣不掉）；查不到才用回測的估計（開盤與收盤中間價）並標記
+async function quote(st, i, date, side) {
+  const prev = st.close[i - 1], bt = { px: r2((st.open[i] + st.close[i]) / 2), ok: canFill(st, i, side, 'noon') };
+  const noon = await noonPrice(st.id, st.market, date);
+  const limit = prev > 0 ? (side === 'buy' ? roundTick(prev * 1.1, false) : roundTick(prev * 0.9, true)) : null;
+  const px = noon ? noon.px : bt.px;
+  const ok = noon ? px > 0 && (limit == null || (side === 'buy' ? px < limit : px > limit)) : bt.ok;
+  const diff = bt.px > 0 && px > 0 ? (side === 'buy' ? px / bt.px - 1 : 1 - px / bt.px) * 100 : null;
+  return { px, ok, est: !noon, record: { fillDate: date, px, minute: noon?.minute || null, est: !noon, btPx: bt.px, btFilled: bt.ok, diffPct: r2(diff), dayOpen: r2(st.open[i]), dayClose: r2(st.close[i]) } };
+}
+function retrySell(ctx, state, o, t, note) {
+  o.status = 'unfilled'; o.note = note;
+  const date = ctx.M.cal[t];
+  addOrder(ctx, state, {
+    pot: o.pot, side: 'sell', id: o.id, name: o.name, market: o.market, when: o.when, shares: o.shares, reason: o.reason,
+    signalDate: date, execDate: nextTradingDay(date, ctx.closed), prevClose: o.dayClose ?? o.prevClose, why: `${o.why}（前一天沒賣掉，再賣一次）`, retryOf: o.no,
+  });
+}
+async function fillStrongSell(ctx, state, o, t) {
+  const S = state.strong, date = ctx.M.cal[t], pos = S.positions.find(p => p.id === o.id);
+  if (!pos) { o.status = 'cancelled'; o.note = '模擬帳戶沒有這檔'; return; }
+  const st = ctx.byId.get(o.id), i = st ? st.cal[t] : -1;
+  if (i < 1) return retrySell(ctx, state, o, t, '當天沒有成交資料（可能暫停交易），下一個交易日再賣');
+  const q = await quote(st, i, date, 'sell');
+  Object.assign(o, q.record);
+  if (!q.ok) return retrySell(ctx, state, o, t, q.est ? '整天鎖跌停（估計），下一個交易日再賣' : '12:00 在跌停價賣不掉，下一個交易日再賣');
+  settleStrongDivs(ctx, state, pos, t);
+  const value = q.px * pos.shares, fee = money(value * FEE), tax = money(value * TAX);
+  S.cash = r2(S.cash + value - fee - tax);
+  S.positions = S.positions.filter(p => p !== pos);
+  Object.assign(o, {
+    status: 'filled', shares: pos.shares, value: money(value), fee, tax, divs: pos.divs || 0,
+    retPct: r2(((value - fee - tax + (pos.divs || 0)) / pos.cost - 1) * 100), buyDate: pos.buyDate, buyPx: pos.buyPx, holdDays: t - (ctx.dateIdx.get(pos.buyDate) ?? t),
+  });
+}
+async function fillStrongBuy(ctx, state, o, t) {
+  const S = state.strong, date = ctx.M.cal[t];
+  if (S.positions.length >= K) { o.status = 'cancelled'; o.note = '賣單沒成交，名額沒有空出來'; return; }
+  if (S.positions.some(p => p.id === o.id)) { o.status = 'cancelled'; o.note = '已經持有'; return; }
+  const st = ctx.byId.get(o.id), i = st ? st.cal[t] : -1;
+  if (i < 1) { o.status = 'cancelled'; o.note = '當天沒有成交資料，取消'; return; }
+  const q = await quote(st, i, date, 'buy');
+  Object.assign(o, q.record);
+  if (!q.ok) { o.status = 'unfilled'; o.note = q.est ? '整天鎖漲停（估計），不追價' : '12:00 在漲停價買不到，不追價'; return; }
+  const shares = Math.floor(Math.min(o.budget, S.cash) / (q.px * (1 + FEE)));
+  if (shares < 1) { o.status = 'cancelled'; o.note = '現金不夠買 1 股'; return; }
+  const value = q.px * shares, fee = money(value * FEE);
+  S.cash = r2(S.cash - value - fee);
+  S.positions.push({ id: o.id, name: o.name, market: o.market, sector: st.sector, shares, buyDate: date, buyPx: q.px, cost: money(value + fee), divs: 0, lastPx: r2(st.close[i]), lastDate: date, stopPx: null, ma60: null, orderNo: o.no });
+  Object.assign(o, { status: 'filled', shares, value: money(value), fee });
+}
+// 0050 照通知在開盤成交（和回測相同，開盤價就是開盤時能拿到的價格）；另外記下 12:00 的價格，看改成中午下單差多少
+async function fillEtf(ctx, state, o, t) {
+  const E = state.etf, M = ctx.M, date = M.cal[t], open = M.etf.open[t];
+  if (!(open > 0)) { o.execDate = nextTradingDay(date, ctx.closed); o.note = `${date} 沒有 0050 資料，順延`; return; }
+  const noon = await noonPrice('0050', '上市', date), px = r2(open);
+  Object.assign(o, { fillDate: date, px, minute: '09:00', est: false, btPx: px, btFilled: true, diffPct: 0, noonPx: noon?.px ?? null, dayOpen: px, dayClose: r2(M.etf.close[t]) });
+  if (o.side === 'buy') {
+    if (E.shares > 0) { o.status = 'cancelled'; o.note = '已經持有'; return; }
+    const shares = Math.floor(E.cash / (px * (1 + FEE)));
+    if (shares < 1) { o.status = 'cancelled'; o.note = '現金不夠買 1 股'; return; }
+    const value = px * shares, fee = money(value * FEE);
+    E.cash = r2(E.cash - value - fee);
+    Object.assign(E, { shares, buyDate: date, buyPx: px, cost: money(value + fee), divs: 0 });
+    Object.assign(o, { status: 'filled', shares, value: money(value), fee });
+  } else {
+    if (!(E.shares > 0)) { o.status = 'cancelled'; o.note = '沒有持有'; return; }
+    settleEtfDivs(ctx, state, t);
+    const value = px * E.shares, fee = money(value * FEE), tax = money(value * ETF_TAX);
+    E.cash = r2(E.cash + value - fee - tax);
+    Object.assign(o, {
+      status: 'filled', shares: E.shares, value: money(value), fee, tax, divs: E.divs || 0,
+      retPct: r2(((value - fee - tax + (E.divs || 0)) / E.cost - 1) * 100), buyDate: E.buyDate, buyPx: E.buyPx, holdDays: t - (ctx.dateIdx.get(E.buyDate) ?? t),
+    });
+    Object.assign(E, { shares: 0, buyDate: null, buyPx: null, cost: 0, divs: 0 });
+  }
+}
+async function executeDue(ctx, state, t) {
+  const date = ctx.M.cal[t], due = state.orders.filter(o => o.status === 'pending' && o.execDate <= date);
+  for (const o of due.filter(x => x.pot === 'strong' && x.side === 'sell')) await fillStrongSell(ctx, state, o, t);
+  for (const o of due.filter(x => x.pot === 'strong' && x.side === 'buy')) await fillStrongBuy(ctx, state, o, t);
+  for (const o of due.filter(x => x.pot === 'etf')) await fillEtf(ctx, state, o, t);
+}
+
+/* ---------- 每日流程 ---------- */
+function dailyRow(ctx, state, t) {
+  const etf = money(etfValue(ctx, state, t)), strong = money(strongValue(ctx, state, t));
+  return { date: ctx.M.cal[t], etf, strong, total: etf + strong, etfCash: money(state.etf.cash), strongCash: money(state.strong.cash), held: state.strong.positions.length + (state.etf.shares > 0 ? 1 : 0) };
+}
+function needsWait(ctx, state, t) {
+  const { M, now } = ctx, date = M.cal[t];
+  if (now.date !== date || now.hm >= WAIT_UNTIL) return null;
+  const ids = new Set([...state.strong.positions.map(p => p.id), ...state.orders.filter(o => o.status === 'pending' && o.pot === 'strong' && o.execDate <= date).map(o => o.id)]);
+  const missing = [...ids].filter(id => { const st = ctx.byId.get(id); return !st || st.cal[t] < 0; });
+  if ((state.etf.shares > 0 || pendingOf(state, 'etf').length) && !(M.etf.close[t] > 0)) missing.push('0050');
+  return missing.length ? `${date} 還缺 ${missing.join('、')} 的當天資料，等 21:00 那次再記` : null;
+}
+function init(ctx, config) {
+  const { M } = ctx, t = M.N - 1, date = M.cal[t];
+  const etfCapital = Math.max(0, Math.round(Number(config.etfCapital) || 0)), strongCapital = Math.max(0, Math.round(Number(config.strongCapital) || 0));
+  if (etfCapital + strongCapital <= 0) throw new Error('paper/config.json 的帳戶金額都是 0');
+  const state = {
+    version: 1, note: '模擬帳戶，不會送出真實委託', config: { etfCapital, strongCapital }, rules: { strong: '強勢股輪動 v3.1', etf: '大盤開關（0050＋60 日季線，每週看一次）' },
+    createdAt: ctx.runAt, initDate: date, startDate: nextTradingDay(date, ctx.closed), lastDate: date,
+    etf: { cash: etfCapital, shares: 0, want: false, decidedWeek: null, gate: null, buyDate: null, buyPx: null, cost: 0, divs: 0 },
+    strong: { cash: strongCapital, positions: [] },
+    orders: [], events: [], daily: [{ date, etf: etfCapital, strong: strongCapital, total: etfCapital + strongCapital, etfCash: etfCapital, strongCash: strongCapital, held: 0 }], runs: [],
+  };
+  // 0050 的起始狀態：最近一次每週判斷的結果
+  let k = t;
+  if (!isWeekEnd(ctx, t)) { k = t - 1; while (k > 0 && !M.weekEnd[k]) k--; }
+  decideGate(ctx, state, k, t, '開始記錄：');
+  planStrongBuys(ctx, state, t);
+  ctx.notes.push(`開始記錄：用 ${date} 收盤排出 ${state.startDate} 的第一批模擬單`);
+  return state;
+}
+async function processDays(ctx, state) {
+  const { M } = ctx, processed = [];
+  const days = [];
+  for (let t = 0; t < M.N; t++) if (M.cal[t] > state.lastDate) days.push(t);
+  if (!days.length) { ctx.notes.push(`資料到 ${M.cal[M.N - 1]}，沒有新的交易日`); return processed; }
+  for (const t of days) {
+    const date = M.cal[t];
+    const wait = t === M.N - 1 ? needsWait(ctx, state, t) : null;
+    if (wait) { ctx.notes.push(wait); break; }
+    // 該週最後交易日臨時休市（例如颱風）時，前一天收盤沒有做每週判斷：現在補做，晚一天動手
+    const prev = state.lastDate;
+    if (weekKey(prev) !== weekKey(date) && state.etf.decidedWeek !== weekKey(prev) && ctx.dateIdx.has(prev)) {
+      decideGate(ctx, state, ctx.dateIdx.get(prev), t, '（該週最後一天臨時休市，晚一天）');
+      ctx.notes.push(`${prev} 那週的大盤開關晚一天判斷`);
+    }
+    await executeDue(ctx, state, t);
+    for (const p of state.strong.positions) settleStrongDivs(ctx, state, p, t);
+    settleEtfDivs(ctx, state, t);
+    checkExits(ctx, state, t);
+    state.daily.push(dailyRow(ctx, state, t));
+    planStrongBuys(ctx, state, t);
+    if (isWeekEnd(ctx, t) && state.etf.decidedWeek !== weekKey(date)) decideGate(ctx, state, t, t);
+    state.lastDate = date;
+    processed.push(date);
+  }
+  return processed;
+}
+
+/* ---------- 和回測比 ---------- */
+function attachBacktest(ctx, state) {
+  const { M } = ctx, cfg = state.config, last = state.lastDate;
+  if (!ctx.dateIdx.has(state.startDate) || last < state.startDate) { state.backtest = null; return; }
+  // 強勢股從開始記錄那天收盤算起（隔天中午第一次買）；0050 從第一個成交日算起（開盤依上一次每週判斷買進），和模擬帳戶同一個起點
+  const rs = cfg.strongCapital > 0 ? run(M, { start: state.initDate, end: last, capital: cfg.strongCapital, weight: 100 }) : null;
+  const re = cfg.etfCapital > 0 ? run(M, { start: state.startDate, end: last, capital: cfg.etfCapital, weight: 0, etfMode: 'gate' }) : null;
+  const navAt = (r, d) => { if (!r) return 0; if (d < r.dates[0]) return 1; const k = r.dates.indexOf(d); return k >= 0 ? r.nav[k] : null; };
+  const daily = state.daily.map(row => {
+    const s = navAt(rs, row.date), e = navAt(re, row.date);
+    const strong = s == null ? null : money(cfg.strongCapital * s), etf = e == null ? null : money(cfg.etfCapital * e);
+    return { date: row.date, etf, strong, total: etf != null && strong != null ? etf + strong : null };
+  });
+  const trades = rs ? [
+    ...rs.trades.map(x => ({ id: x.id, name: x.name, buyDate: x.buyDate, buyPx: x.buyPx, sellDate: x.sellDate, sellPx: x.sellPx, retPct: r2(x.ret), why: REASONS[x.why] || x.why })),
+    ...rs.holdings.map(h => ({ id: h.id, name: h.name, buyDate: h.buyDate, buyPx: h.buyPx, sellDate: null, sellPx: null, lastPx: h.lastPx, retPct: r2(h.ret), why: h.selling ? `待賣（${REASONS[h.selling] || h.selling}）` : '仍持有' })),
+  ].sort((a, b) => (a.buyDate < b.buyDate ? -1 : a.buyDate > b.buyDate ? 1 : a.id.localeCompare(b.id))) : [];
+  state.backtest = {
+    asOf: last, initDate: state.initDate, startDate: state.startDate, daily, trades,
+    next: rs?.next ? { sells: rs.next.sells.map(s => s.id), buys: rs.next.buys.map(b => b.id) } : null,
+    etfSwitches: re?.etf?.switches || [],
+    assumptions: '回測引擎重跑同一段期間：強勢股中午價＝開盤與收盤的中間價、可買小數股；0050 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息',
+  };
+}
+
+function summarize(ctx, state) {
+  const cfg = state.config, last = state.daily.at(-1), bt = state.backtest?.daily?.at(-1) || null;
+  const strongFilled = state.orders.filter(o => o.pot === 'strong' && o.status === 'filled');
+  const real = strongFilled.filter(o => !o.est && Number.isFinite(o.diffPct));
+  const etfFilled = state.orders.filter(o => o.pot === 'etf' && o.status === 'filled' && o.noonPx > 0);
+  const paperBuys = strongFilled.filter(o => o.side === 'buy').map(o => `${o.id}@${o.fillDate}`);
+  const btBuys = (state.backtest?.trades || []).filter(x => x.buyDate >= state.startDate && x.buyDate <= state.lastDate).map(x => `${x.id}@${x.buyDate}`);
+  const ps = new Set(paperBuys), bs = new Set(btBuys);
+  const tomorrow = state.orders.filter(o => o.status === 'pending' && o.pot === 'strong');
+  const btNext = state.backtest?.next;
+  const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  state.summary = {
+    asOf: state.lastDate, dataDate: ctx.M.cal[ctx.M.N - 1], nextDay: nextTradingDay(state.lastDate, ctx.closed),
+    start: { etf: cfg.etfCapital, strong: cfg.strongCapital, total: cfg.etfCapital + cfg.strongCapital },
+    paper: { etf: last.etf, strong: last.strong, total: last.total },
+    backtest: bt && bt.date === last.date ? { etf: bt.etf, strong: bt.strong, total: bt.total } : null,
+    slippage: {
+      count: real.length, avgPct: r2(mean(real.map(o => o.diffPct))), worstPct: real.length ? r2(Math.max(...real.map(o => o.diffPct))) : null,
+      buyAvgPct: r2(mean(real.filter(o => o.side === 'buy').map(o => o.diffPct))), sellAvgPct: r2(mean(real.filter(o => o.side === 'sell').map(o => o.diffPct))),
+      estimated: strongFilled.filter(o => o.est).length,
+      etfNoonAvgPct: r2(mean(etfFilled.map(o => (o.side === 'buy' ? o.noonPx / o.px - 1 : 1 - o.noonPx / o.px) * 100))),
+    },
+    late: state.orders.filter(o => o.late).length,
+    unfilled: state.orders.filter(o => o.status === 'unfilled').length,
+    match: state.backtest ? {
+      backtestBuys: btBuys.length, paperBuys: paperBuys.length, same: paperBuys.filter(x => bs.has(x)).length,
+      onlyBacktest: btBuys.filter(x => !ps.has(x)), onlyPaper: paperBuys.filter(x => !bs.has(x)),
+      nextSame: btNext ? sameSet(tomorrow.filter(o => o.side === 'buy').map(o => o.id), btNext.buys) && sameSet(tomorrow.filter(o => o.side === 'sell').map(o => o.id), btNext.sells) : null,
+    } : null,
+    holdings: state.strong.positions.map(p => {
+      const value = p.shares * (p.lastPx || p.buyPx), net = value * (1 - FEE - TAX) + (p.divs || 0);
+      return { id: p.id, name: p.name, shares: p.shares, buyDate: p.buyDate, buyPx: p.buyPx, lastPx: p.lastPx, value: money(value), retPct: r2((net / p.cost - 1) * 100), stopPx: p.stopPx, selling: pendingOf(state, 'strong', 'sell').some(o => o.id === p.id) };
+    }),
+    etf: { shares: state.etf.shares, cash: money(state.etf.cash), value: last.etf, want: state.etf.want, gate: state.etf.gate, buyDate: state.etf.buyDate, buyPx: state.etf.buyPx },
+  };
+}
+
+/* ---------- 輸出 ---------- */
+const STATUS = { pending: '待成交', filled: '成交', unfilled: '沒成交', cancelled: '取消' };
+function ordersCsv(state) {
+  const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
+  const head = ['單號', '類別', '買賣', '代號', '名稱', '原因', '訊號日', '預定成交', '單子存檔時間（台北）', '事後補記', '結果', '說明', '成交日', '成交價', '價格時間', '回測假設價', '價差%（對你不利為正）', '股數', '金額', '手續費', '證交稅', '這筆報酬%（含成本與股利）'];
+  const rows = state.orders.map(o => [
+    o.no, o.pot === 'etf' ? '0050 大盤開關' : '強勢股', o.side === 'buy' ? '買' : '賣', o.id, o.name, o.why, o.signalDate,
+    `${o.execDate} ${o.when === 'open' ? '開盤' : '12:00'}`, taipei(o.createdAt), o.late ? '是' : '', STATUS[o.status] || o.status, o.note || '',
+    o.fillDate || '', o.px ?? '', o.est ? '估計（查不到每分鐘資料）' : o.minute || '', o.btPx ?? '', o.diffPct ?? '', o.shares ?? o.planShares ?? '', o.value ?? '', o.fee ?? '', o.tax ?? '', o.retPct ?? '',
+  ]);
+  return '\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n') + '\n';
+}
+function stepSummary(lines) {
+  const f = process.env.GITHUB_STEP_SUMMARY;
+  if (f) fs.appendFileSync(f, `## 模擬下單紀錄\n\n${lines.map(l => `- ${l}`).join('\n')}\n`);
+}
+
+async function main() {
+  const now = taipeiNow(), notes = [];
+  const config = readJson('config.json', null);
+  if (!config) throw new Error('找不到 paper/config.json');
+  const closed = await loadHolidays(now, notes);
+  const { M, meta } = await loadMarket(now, closed);
+  const ctx = makeCtx(M, closed, now);
+  ctx.notes.push(...notes);
+  let state = readJson('state.json', null), processed = [];
+  if (!state) state = init(ctx, config);
+  else processed = await processDays(ctx, state);
+  attachBacktest(ctx, state);
+  summarize(ctx, state);
+  state.updated = ctx.runAt;
+  state.runs.push({ at: ctx.runAt, event: EVENT, dataDate: meta.lastDate, processed, notes: ctx.notes });
+  state.runs = state.runs.slice(-RUNS_KEEP);
+  writeJson('state.json', state);
+  writeText('orders.csv', ordersCsv(state));
+  writeJson('run.json', { at: ctx.runAt, ok: true, event: EVENT, dataDate: meta.lastDate, processed, notes: ctx.notes });
+
+  const s = state.summary, pend = state.orders.filter(o => o.status === 'pending');
+  const lines = [
+    `資料到 ${meta.lastDate}；這次記錄 ${processed.length ? processed.join('、') : '（沒有新的交易日）'}`,
+    `模擬帳戶 ${s.paper.total.toLocaleString('en-US')}（0050 ${s.paper.etf.toLocaleString('en-US')}、強勢股 ${s.paper.strong.toLocaleString('en-US')}）` + (s.backtest ? `；回測同期 ${s.backtest.total.toLocaleString('en-US')}` : ''),
+    pend.length ? `${s.nextDay} 的模擬單：${pend.map(o => `${o.when === 'open' ? '開盤' : '中午'}${o.side === 'buy' ? '買' : '賣'} ${o.name} ${o.id}`).join('、')}` : `${s.nextDay} 沒有模擬單`,
+    ...ctx.notes,
+  ];
+  console.log(lines.join('\n'));
+  stepSummary(lines);
+}
+
+main().catch(e => {
+  const message = e?.message || String(e);
+  try { writeJson('run.json', { at: new Date().toISOString(), ok: false, event: EVENT, error: message, stack: String(e?.stack || '').split('\n').slice(0, 6) }); } catch { /* 寫不了也要讓 Actions 顯示失敗 */ }
+  console.error(`::error::模擬下單紀錄失敗：${message}`);
+  stepSummary([`失敗：${message}`]);
+  process.exit(1);
+});
