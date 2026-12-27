@@ -1,0 +1,6 @@
+{
+ "label": "月營收動能版",
+ "etfCapital": 0,
+ "strongCapital": 200000,
+ "strategy": { "mode": "revmom", "pickMax": 10, "stopPct": 10 }
+}

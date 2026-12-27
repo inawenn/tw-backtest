@@ -15,16 +15,18 @@ export const DEFAULTS = Object.freeze({
   when: 'noon', etfWhen: 'open', feeDiscount: 1,
   gateMa: 60, gateCheck: 'week',
   rankBy: 'ret', // ret：近 rankDays 日漲幅；foreign20：外資近 20 日買超金額 ÷ 成交金額（要先 attachForeign，目前只有模擬下單用）
+  // mode：rotation＝強勢股輪動（每天補位）；revmom＝月營收動能（FinLab 公開規則：每月 revDay 日後第一個交易日換股，要先 attachRevenue，目前只有模擬下單用）
+  mode: 'rotation', revDays: 5, revDay: 11, revPool: 250,
 });
 
 export const LIMITS = Object.freeze({
   capital: [10_000, 1e10], weight: [0, 100], poolMax: [10, 200], moneyMin: [0, 50], priceMin: [10, 5000], barsMin: [0, 1000],
   fastMa: [0, 240], slowMa: [0, 240], rankDays: [5, 240], marketMa: [0, 240], pickMax: [1, 20], sectorMax: [0, 20],
   stopPct: [0, 90], exitMa: [0, 240], takeProfitPct: [0, 1000], trailPct: [0, 90], maxHoldDays: [0, 2000],
-  feeDiscount: [0.1, 1], gateMa: [5, 240],
+  feeDiscount: [0.1, 1], gateMa: [5, 240], revDays: [1, 20], revDay: [1, 28], revPool: [50, 250],
 });
-const CHOICES = { etfMode: ['hold', 'gate', 'cash'], refill: ['day', 'week'], when: ['noon', 'open', 'close'], etfWhen: ['noon', 'open', 'close'], gateCheck: ['week', 'day'], rankBy: ['ret', 'foreign20'] };
-const INTEGER = ['poolMax', 'barsMin', 'fastMa', 'slowMa', 'rankDays', 'marketMa', 'pickMax', 'sectorMax', 'exitMa', 'maxHoldDays', 'gateMa'];
+const CHOICES = { etfMode: ['hold', 'gate', 'cash'], refill: ['day', 'week'], when: ['noon', 'open', 'close'], etfWhen: ['noon', 'open', 'close'], gateCheck: ['week', 'day'], rankBy: ['ret', 'foreign20'], mode: ['rotation', 'revmom'] };
+const INTEGER = ['poolMax', 'barsMin', 'fastMa', 'slowMa', 'rankDays', 'marketMa', 'pickMax', 'sectorMax', 'exitMa', 'maxHoldDays', 'gateMa', 'revDays', 'revDay', 'revPool'];
 // 開始、結束日期與資金不屬於策略本身，套用預設方案時保留
 export const ACCOUNT_KEYS = ['start', 'end', 'capital'];
 
@@ -36,7 +38,7 @@ export const PRESETS = Object.freeze([
   { id: 'hold80', name: '0050 抱住 80%＋強勢股 20%', params: { weight: 20, etfMode: 'hold' } },
   { id: 'v30', name: '強勢股輪動 v3.0（不設停損）', params: { stopPct: 0 } },
 ]);
-export const REASONS = Object.freeze({ stop: '停損', ma: '跌破均線', tp: '停利', trail: '高點回落', time: '持有到期', market: '大盤轉弱', end: '仍持有' });
+export const REASONS = Object.freeze({ stop: '停損', rebal: '每月換股', ma: '跌破均線', tp: '停利', trail: '高點回落', time: '持有到期', market: '大盤轉弱', end: '仍持有' });
 
 export function sanitize(input = {}) {
   const P = { ...DEFAULTS };
@@ -108,6 +110,64 @@ function foreignRatio(st, i, k = 20) {
   if (!st.pfv || i + 1 < k || st.phv[i + 1] - st.phv[i + 1 - k] < k - 2) return NaN;
   const m = st.pmny[i + 1] - st.pmny[i + 1 - k];
   return m > 0 ? (st.pfv[i + 1] - st.pfv[i + 1 - k]) / m : NaN;
+}
+
+// 月營收（scripts/build-data.mjs 另存的 revenue.json.gz）：每檔一列月營收（千元，0＝沒有資料），和 months 對齊
+export function attachRevenue(M, R) {
+  const idx = new Map(R.months.map((m, k) => [m, k]));
+  for (const st of M.stocks) st.rev = R.rev[st.id] || null;
+  M.revenue = { first: R.months[0] || null, last: R.months.at(-1) || null, months: R.months.length, idx };
+  return M;
+}
+const ymAdd = (ym, k) => {
+  let y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) + k;
+  while (m < 1) { m += 12; y--; }
+  while (m > 12) { m -= 12; y++; }
+  return `${y}-${String(m).padStart(2, '0')}`;
+};
+// 換股日（每月 revDay 日以後）收盤能用的月營收＝上個月以前；近 12 個月都要有
+function revInfo(M, st, t) {
+  if (!M.revenue || !st.rev) return null;
+  const month = ymAdd(M.cal[t].slice(0, 7), -1), k = M.revenue.idx.get(month);
+  if (k == null || k < 11) return null;
+  let s3 = 0, s12 = 0, hi = 0;
+  for (let j = 0; j < 12; j++) { const v = st.rev[k - j]; if (!(v > 0)) return null; if (j < 3) s3 += v; s12 += v; if (v > hi) hi = v; }
+  return { month, r3: s3 / 3, r12: s12 / 12, last: st.rev[k], high12: st.rev[k] >= hi };
+}
+// 每月 D 日以後的第一個交易日
+function isRevDay(cal, t, D) {
+  const dd = Number(cal[t].slice(8, 10));
+  return dd >= D && (t === 0 || cal[t - 1].slice(0, 7) !== cal[t].slice(0, 7) || Number(cal[t - 1].slice(8, 10)) < D);
+}
+const revReady = (M, t) => !!M.revenue && M.revenue.idx.has(ymAdd(M.cal[t].slice(0, 7), -1));
+// 股票池：股價 ≥ 10 元、近 20 個交易日都有成交，依近 20 日成交值取前 revPool 名（和網站資料收錄的條件相同，沒有偷看未來）
+function revPoolAt(M, P, t) {
+  const out = [];
+  for (const st of M.stocks) {
+    const i = st.cal[t];
+    if (i < 19 || st.cal[t - 19] !== i - 19 || st.close[i] < 10) continue;
+    out.push({ st, i, am: st.pmny[i + 1] - st.pmny[i - 19] });
+  }
+  out.sort((a, b) => b.am - a.am);
+  if (out.length > P.revPool) out.length = P.revPool;
+  return out;
+}
+// 月營收動能排名：近 3 月平均營收 > 近 12 月平均、收盤站上 20／60／120 日線，依近 revDays 日平均漲幅由大到小。
+// 近 revDays 日有單日漲跌超過 11% 的不列入（台股漲跌幅上限 10%，超過多半是還原價資料錯誤）
+function revRank(M, P, t) {
+  const k = P.revDays, out = [];
+  for (const { st, i } of revPoolAt(M, P, t)) {
+    if (i < 120 || i < k) continue;
+    const a = st.adj[i];
+    if (!(a > sma(st.padj, i, 20) && a > sma(st.padj, i, 60) && a > sma(st.padj, i, 120))) continue;
+    let s = 0, bad = false;
+    for (let j = i - k + 1; j <= i; j++) { const r = st.adj[j] / st.adj[j - 1] - 1; if (Math.abs(r) > 0.11) { bad = true; break; } s += r; }
+    if (bad) continue;
+    const r = revInfo(M, st, t);
+    if (!r || !(r.r3 > r.r12)) continue;
+    out.push({ st, i, v: s / k, r });
+  }
+  return out.sort((a, b) => b.v - a.v);
 }
 
 /* ---------- 共用小工具 ---------- */
@@ -253,6 +313,63 @@ function simulateStrong(M, P, S, E, mkt) {
   return { nav, trades, act, pos, sells, buys, passes, sellCost };
 }
 
+/* ---------- 月營收動能：每月換一次股 ---------- */
+// 換股日收盤排出前 pickMax 名；隔一個交易日先賣掉不在名單裡的，再買進名單裡還沒持有的（每檔＝當時市值 1/pickMax）。
+// 每天收盤跌到買價 −stopPct% 就隔天賣，空出來的錢等下個月換股。不看大盤。
+function simulateRevMom(M, P, S, E) {
+  const { cal } = M, K = P.pickMax, fee = FEE * P.feeDiscount, sellCost = fee + TAX, when = P.when;
+  const stop = P.stopPct > 0 ? 1 - P.stopPct / 100 : 0;
+  const nav = new Float64Array(E - S + 1), trades = [], sells = new Map(), skipped = [];
+  let cash = 1, pos = [], order = null, act = 0;
+  for (let t = S; t <= E; t++) {
+    let acted = false;
+    if (order) for (const p of pos) if (!order.keep.has(p.st) && !sells.has(p)) sells.set(p, 'rebal');
+    for (const [p, why] of sells) {
+      const i = p.st.cal[t];
+      if (i < 0 || !canFill(p.st, i, 'sell', when)) continue;
+      const got = p.units * adjPx(p.st, i, when) * (1 - sellCost);
+      cash += got;
+      trades.push({ id: p.st.id, name: p.st.name, sector: p.st.sector, buyT: p.t - S, buyDate: cal[p.t], buyPx: r2(p.rawEntry), sellDate: cal[t], sellPx: r2(rawPx(p.st, i, when)), days: t - p.t, ret: (got / p.money - 1) * 100, money: p.money, why });
+      pos = pos.filter(q => q !== p); sells.delete(p); acted = true;
+    }
+    if (order) {
+      let eq = cash;
+      for (const p of pos) { const i = p.st.cal[t]; eq += p.units * (i >= 0 ? adjPx(p.st, i, when) : p.last); }
+      const size = eq / K;
+      for (const st of order.buy) {
+        if (pos.length >= K) break;
+        if (pos.some(p => p.st === st)) continue;
+        const i = st.cal[t], money = Math.min(size, cash);
+        if (i < 1 || !canFill(st, i, 'buy', when) || money < 1e-9) continue;
+        const x = adjPx(st, i, when);
+        cash -= money;
+        pos.push({ st, t, entry: x, units: money / (1 + fee) / x, money, high: x, last: st.adj[i], rawEntry: rawPx(st, i, when) });
+        acted = true;
+      }
+      order = null;
+    }
+    if (acted) act++;
+    let v = cash;
+    for (const p of pos) { const i = p.st.cal[t]; if (i >= 0) p.last = p.st.adj[i]; v += p.units * p.last; }
+    nav[t - S] = v;
+    for (const p of pos) {
+      const i = p.st.cal[t];
+      if (i < 0) continue;
+      const a = p.st.adj[i];
+      if (a > p.high) p.high = a;
+      if (!sells.has(p) && stop && a <= p.entry * stop) sells.set(p, 'stop');
+    }
+    if (isRevDay(cal, t, P.revDay)) {
+      if (revReady(M, t)) { const top = revRank(M, P, t).slice(0, K); order = { keep: new Set(top.map(c => c.st)), buy: top.map(c => c.st), t }; }
+      else skipped.push(cal[t]);
+    }
+  }
+  // 明天要下的單：停損或沒賣掉的、換股要賣的；要買的是名單裡還沒持有（或今天要賣掉）的
+  if (order) for (const p of pos) if (!order.keep.has(p.st) && !sells.has(p)) sells.set(p, 'rebal');
+  const buys = order ? order.buy.filter(st => { const p = pos.find(q => q.st === st); return !p || sells.has(p); }) : [];
+  return { nav, trades, act, pos, sells, buys, order, skipped, sellCost };
+}
+
 /* ---------- 0050：抱住、大盤開關或現金 ---------- */
 function simulateEtf(M, P, S, E, mode, gateOk) {
   const { cal, etf, weekEnd } = M, nav = new Float64Array(E - S + 1), switches = [];
@@ -322,7 +439,7 @@ export function run(M, input) {
   if (P.end) while (E > S && cal[E] > P.end) E--;
   const n = E - S + 1, w = P.weight / 100, dates = cal.slice(S, E + 1);
   const mkt = aboveMa(M.taiex, P.marketMa), gate = aboveMa(M.taiex, P.gateMa);
-  const strong = w > 0 ? simulateStrong(M, P, S, E, mkt) : null;
+  const strong = w > 0 ? (P.mode === 'revmom' ? simulateRevMom(M, P, S, E) : simulateStrong(M, P, S, E, mkt)) : null;
   const etf = w < 1 ? simulateEtf(M, P, S, E, P.etfMode, gate) : null;
   const bench = simulateEtf(M, { ...P, etfWhen: 'open' }, S, E, 'hold', gate);
 
@@ -354,7 +471,7 @@ export function run(M, input) {
     const endScale = scale[n - 1] * cap;
     out.holdings = strong.pos.map(p => {
       const i = p.st.cal[E] >= 0 ? p.st.cal[E] : p.st.barCal.findLastIndex(c => c <= E), lastRaw = p.st.close[i], k = lastRaw / p.st.adj[i];
-      const line = P.exitMa > 0 ? sma(p.st.padj, i, P.exitMa) : NaN, hard = P.stopPct > 0 ? p.entry * (1 - P.stopPct / 100) : NaN;
+      const line = P.mode !== 'revmom' && P.exitMa > 0 ? sma(p.st.padj, i, P.exitMa) : NaN, hard = P.stopPct > 0 ? p.entry * (1 - P.stopPct / 100) : NaN;
       const stopAdj = Math.max(Number.isFinite(hard) ? hard : -Infinity, Number.isFinite(line) ? line : -Infinity);
       const ret = (p.units * p.last * (1 - strong.sellCost) / p.money - 1) * 100;
       return {
@@ -363,11 +480,13 @@ export function run(M, input) {
         selling: strong.sells.has(p) ? strong.sells.get(p) : null,
       };
     });
-    out.next = { sells: [...strong.sells].map(([p, why]) => ({ id: p.st.id, name: p.st.name, why })), buys: strong.buys.map(s => ({ id: s.id, name: s.name })), marketOk: !!mkt[E] };
+    out.next = { sells: [...strong.sells].map(([p, why]) => ({ id: p.st.id, name: p.st.name, why })), buys: strong.buys.map(s => ({ id: s.id, name: s.name })), marketOk: !!mkt[E], ...(strong.skipped ? { skipped: strong.skipped } : {}) };
     const held = new Set(strong.pos.map(p => p.st));
-    out.ranking = rankList(M, P, E, new Set(), strong.passes).slice(0, 15).map(({ st, i, v }) => ({
-      id: st.id, name: st.name, sector: st.sector, ret: (v - 1) * 100, close: r2(st.close[i]), held: held.has(st),
-    }));
+    out.ranking = P.mode === 'revmom'
+      ? revRank(M, P, E).slice(0, 15).map(({ st, i, v, r }) => ({ id: st.id, name: st.name, sector: st.sector, ret: v * 100, rev: (r.r3 / r.r12 - 1) * 100, close: r2(st.close[i]), held: held.has(st) }))
+      : rankList(M, P, E, new Set(), strong.passes).slice(0, 15).map(({ st, i, v }) => ({
+        id: st.id, name: st.name, sector: st.sector, ret: (v - 1) * 100, close: r2(st.close[i]), held: held.has(st),
+      }));
   }
   if (etf) out.etf = { mode: P.etfMode, switches: etf.switches, holding: etf.holding, want: etf.want, gateOk: !!gate[E] };
   out.ms = Date.now() - started;
@@ -375,4 +494,4 @@ export function run(M, input) {
 }
 
 // 模擬下單紀錄（scripts/paper.mjs）用同一套選股、漲跌停與均線判斷
-export { aboveMa, canFill, foreignRatio, makePasses, poolAt, rankList, roundTick, sma };
+export { aboveMa, canFill, foreignRatio, isRevDay, makePasses, poolAt, rankList, revInfo, revRank, roundTick, sma, ymAdd };

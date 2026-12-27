@@ -32,11 +32,11 @@
 |---|---|
 | `site/engine.js` | 回測引擎（純函式；瀏覽器與驗證共用） |
 | `site/worker.js`、`site/app.js`、`site/index.html`、`site/style.css` | 網頁 |
-| `scripts/build-data.mjs` | 下載並整理資料（在 Actions 上跑）；另外逐日累積外資買賣超（`scripts/foreign.mjs`，證交所 T86、櫃買中心三大法人日報，免費），存成 `data/foreign.json.gz` 給模擬下單的外資排名版用 |
+| `scripts/build-data.mjs` | 下載並整理資料（在 Actions 上跑）；另外逐日累積外資買賣超（`scripts/foreign.mjs`，證交所 T86、櫃買中心三大法人日報，免費），存成 `data/foreign.json.gz` 給模擬下單的外資排名版用；也抓公開資訊觀測站的月營收彙總頁（`scripts/revenue.mjs`，2017 年起，免費），存成 `data/revenue.json.gz` 給月營收動能版 |
 | `scripts/verify.mjs` | 和 tw-trading-dashboard 的回測文件對照：0050 方案必須一致，強勢股比對交易筆數、勝率、最大跌幅與 18 種參數變化；沒過就不部署，結果寫在每次 Actions 的摘要 |
 | `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新上市的普通股（不含存託憑證） |
 | `.github/workflows/deploy.yml` | 排程、下載資料、驗證、部署 |
-| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/` | 模擬下單紀錄（程式、排程、網頁、兩個帳戶的紀錄檔） |
+| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/` | 模擬下單紀錄（程式、排程、網頁、三個帳戶的紀錄檔） |
 
 ## 手動更新資料
 

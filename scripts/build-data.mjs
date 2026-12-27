@@ -6,6 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { FOREIGN_SOURCES, fetchForeignDay } from './foreign.mjs';
+import { REV_PAGES, fetchRevPage, ymAdd } from './revenue.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE = path.join(ROOT, '.cache', 'yahoo');
@@ -270,11 +271,71 @@ async function buildForeign() {
   console.log(`[外資] ${info.days}/${info.of} 天（${info.first} → ${info.last}），${(fgz.length / 1e6).toFixed(2)} MB，${Math.round((Date.now() - t1) / 1000)} 秒；${srcLine}`);
   return { ...info, srcLine };
 }
-let foreign = null;
-try { foreign = await buildForeign(); } catch (e) { console.log(`[外資] 失敗（${e.message}），這次不更新外資資料`); }
+/* ---------- 月營收：模擬下單「月營收動能版」用，另存 revenue.json.gz（回測網站本身不下載） ---------- */
+// 每月 4 頁（上市、上櫃 × 本國、KY），新的月份先抓、再往回補到 2017 年 1 月，每 2.5～3.5 秒一次；和外資同時抓（不同主機）。
+// 次月 15 日以後抓到的才算定稿存進 .cache/revenue；之前抓到的（公告期間）下次會重抓。這段失敗不影響網站部署。
+const R_FROM = '2017-01', R_GAP = 2500;
+async function buildRevenue() {
+  const t1 = Date.now(), deadline = t1 + (Number(process.env.FOREIGN_BUDGET_MIN) || 10) * 60e3;
+  const dir = path.join(ROOT, '.cache', 'revenue'), fileOf = (mk, ky, ym) => path.join(dir, `${mk}${ky}_${ym}.json`);
+  fs.mkdirSync(dir, { recursive: true });
+  const latest = ymAdd(NOW.date.slice(0, 7), -1), months = [];
+  for (let ym = R_FROM; ym <= latest; ym = ymAdd(ym, 1)) months.push(ym);
+  const read = (mk, ky, ym) => { try { return JSON.parse(fs.readFileSync(fileOf(mk, ky, ym), 'utf8')); } catch { return null; } };
+  const isFinal = ym => NOW.date >= `${ymAdd(ym, 1)}-15`;
+  const todo = [];
+  for (const ym of [...months].reverse()) for (const [mk, ky] of REV_PAGES) { const c = read(mk, ky, ym); if (!c || !c.final) todo.push([mk, ky, ym]); }
+  const s = { got: 0, notYet: 0, failed: 0, note: '' };
+  let fails = 0;
+  for (const [mk, ky, ym] of todo) {
+    if (Date.now() > deadline) break;
+    try {
+      const rows = await fetchRevPage(mk, ky, ym);
+      if (rows) { fs.writeFileSync(fileOf(mk, ky, ym), JSON.stringify({ final: isFinal(ym), at: new Date().toISOString(), rows })); s.got++; }
+      else if (!isFinal(ym)) s.notYet++;                                                                      // 還沒公告
+      else { fs.writeFileSync(fileOf(mk, ky, ym), JSON.stringify({ final: true, at: new Date().toISOString(), rows: {} })); s.got++; } // 舊月份確定沒有這頁
+      fails = 0;
+    } catch (e) {
+      s.failed++;
+      if (++fails >= 5) { s.note = `連續失敗 5 次，這次先停（${e.message}）`; break; }
+      await sleep(8000);
+    }
+    await sleep(R_GAP + Math.random() * 1000);
+  }
+  // 從最新一個有資料的月份往回，取上市與上櫃本國公司兩頁都有的連續月份
+  const have = ym => read('sii', 0, ym) && read('otc', 0, ym);
+  let last = months.length - 1;
+  while (last >= 0 && !have(months[last])) last--;
+  let first = last;
+  while (first > 0 && have(months[first - 1])) first--;
+  const rmonths = last >= 0 ? months.slice(first, last + 1) : [];
+  const rev = Object.fromEntries(out.map(st => [st.id, []]));
+  for (const ym of rmonths) {
+    const all = {};
+    for (const [mk, ky] of REV_PAGES) Object.assign(all, read(mk, ky, ym)?.rows || {});
+    for (const id in rev) rev[id].push(all[id] || 0);
+  }
+  for (const id in rev) if (!rev[id].some(v => v)) delete rev[id];
+  // 最新月份的完整度：和前一個月比，有營收的公司數
+  const count = k => Object.values(rev).filter(a => a[k] > 0).length, n = rmonths.length;
+  const cover = n >= 2 ? Math.round((count(n - 1) / Math.max(1, count(n - 2))) * 1000) / 1000 : null;
+  const rgz = zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, unit: 1000, updated: new Date().toISOString(), months: rmonths, rev })), { level: 9 });
+  fs.writeFileSync(path.join(OUT, 'revenue.json.gz'), rgz);
+  const left = todo.length - s.got - s.notYet;
+  const info = { first: rmonths[0] || null, last: rmonths.at(-1) || null, months: n, of: months.length, cover, bytes: rgz.length };
+  const line = `新抓 ${s.got} 頁、還沒公告 ${s.notYet}、失敗 ${s.failed}、還缺約 ${Math.max(0, left)} 頁${s.note ? `（${s.note}）` : ''}`;
+  console.log(`[月營收] ${n}/${months.length} 個月（${info.first} → ${info.last}），最新月份完整度 ${cover ?? '—'}，${(rgz.length / 1e3).toFixed(0)} KB，${Math.round((Date.now() - t1) / 1000)} 秒；${line}`);
+  return { ...info, line };
+}
 
-const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes } };
+let foreign = null, revenue = null;
+await Promise.all([
+  buildForeign().then(x => { foreign = x; }, e => console.log(`[外資] 失敗（${e.message}），這次不更新外資資料`)),
+  buildRevenue().then(x => { revenue = x; }, e => console.log(`[月營收] 失敗（${e.message}），這次不更新月營收資料`)),
+]);
+
+const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes }, revenue: revenue && { first: revenue.first, last: revenue.last, months: revenue.months, of: revenue.of, cover: revenue.cover, bytes: revenue.bytes } };
 fs.writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(meta));
 console.log(`[完成] 網站資料 ${out.length} 檔，原始 ${(json.length / 1e6).toFixed(1)} MB，壓縮後 ${(gz.length / 1e6).toFixed(2)} MB，資料到 ${cal[N - 1]}`);
 const summary = process.env.GITHUB_STEP_SUMMARY;
-if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）：${foreign.srcLine}\n` : '- 外資買賣超：這次沒有更新\n'}\n`);
+if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）：${foreign.srcLine}\n` : '- 外資買賣超：這次沒有更新\n'}${revenue ? `- 月營收 ${revenue.months}/${revenue.of} 個月（${revenue.first} → ${revenue.last}，最新月份完整度 ${revenue.cover ?? '—'}）：${revenue.line}\n` : '- 月營收：這次沒有更新\n'}\n`);

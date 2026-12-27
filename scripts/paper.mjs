@@ -4,13 +4,15 @@
 // 規則、漲跌停判斷與選股都直接用 site/engine.js，和回測網站同一份。
 // 用法：node scripts/paper.mjs（帳戶金額在 paper/config.json；紀錄寫在 paper/）
 //       PAPER_DIR=paper-foreign node scripts/paper.mjs ——外資排名版（同樣的候選改依外資近 20 日買超比例排名，只有強勢股部分，和 v3.1 並排觀察）
+//       PAPER_DIR=paper-revmom node scripts/paper.mjs ——月營收動能版（FinLab 公開規則，每月 11 日後第一個交易日換股，只有強勢股部分，並排觀察）
 // 檢查：PAPER_REPLAY_DAYS=60 PAPER_DIR=暫存資料夾 node scripts/paper.mjs ——把最近 60 個交易日當成每天跑一次重播，結果和回測比對（不寫進 paper/）
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, attachForeign, canFill, makePasses, rankList, roundTick, sma } from '../site/engine.js';
+import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, attachForeign, attachRevenue, canFill, isRevDay, makePasses, rankList, revRank, roundTick, sma, ymAdd } from '../site/engine.js';
 import { fetchForeignDay } from './foreign.mjs';
+import { REV_PAGES, fetchRevPage } from './revenue.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = process.env.PAPER_DIR ? path.resolve(process.env.PAPER_DIR) : path.join(ROOT, 'paper');
@@ -27,6 +29,7 @@ const STRATEGY = CONFIG0.strategy && typeof CONFIG0.strategy === 'object' ? CONF
 const P = sanitize(STRATEGY);
 const K = P.pickMax;
 const FOREIGN = P.rankBy === 'foreign20';
+const REVMOM = P.mode === 'revmom';
 const LABEL = String(CONFIG0.label || '強勢股輪動 v3.1');
 const WAIT_UNTIL = '20:45';       // 持股的當天資料還沒到齊時，傍晚那次先不記，等 21:00 那次
 const RUNS_KEEP = 120;
@@ -114,6 +117,7 @@ async function loadMarket(now, closed) {
   try { text = zlib.gunzipSync(buf).toString('utf8'); } catch { text = buf.toString('utf8'); }
   const M = decode(JSON.parse(text));
   if (FOREIGN) await loadForeign(M, meta, now);
+  if (REVMOM) await loadRevenue(M, meta);
   return { M, meta };
 }
 
@@ -148,6 +152,55 @@ async function loadForeign(M, meta, now) {
   M.foreign.missing = missing.filter(d => !added.includes(d));
   M.foreign.recent = M.cal.slice(-20).filter(d => got.has(d)).length; // 最近 20 個交易日裡有外資資料的天數
   M.foreign.now = now;
+}
+
+// 月營收動能版：讀網站另存的月營收。過了每月 11 日、網站還沒有上個月的營收（或還沒收齊）時，直接向公開資訊觀測站抓那個月（4 頁）。
+// 網站還沒有月營收資料時 M.revenue 留空，由 main／replay 決定要等還是報錯
+async function loadRevenue(M, meta) {
+  const r = await fetch(`${SITE}data/revenue.json.gz?v=${encodeURIComponent(meta.version || Date.now())}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(120000) });
+  if (r.status === 404) return;
+  if (!r.ok) throw new Error(`下載月營收資料失敗：HTTP ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  let R;
+  try { R = JSON.parse(zlib.gunzipSync(buf).toString('utf8')); } catch { R = JSON.parse(buf.toString('utf8')); }
+  const last = M.cal[M.N - 1], need = ymAdd(last.slice(0, 7), -1);
+  const coverOf = ym => {
+    const k = R.months.indexOf(ym);
+    if (k < 1) return k < 0 ? 0 : 1;
+    const a = Object.values(R.rev).filter(v => v[k] > 0).length, b = Object.values(R.rev).filter(v => v[k - 1] > 0).length;
+    return b ? a / b : 0;
+  };
+  let added = false, err = null;
+  if (Number(last.slice(8, 10)) >= P.revDay && coverOf(need) < 0.95 && (R.months.includes(need) || R.months.at(-1) === ymAdd(need, -1))) {
+    try {
+      const rows = {};
+      for (const [mk, ky] of REV_PAGES) { const x = await fetchRevPage(mk, ky, need); if (x) Object.assign(rows, x); await sleep(2000); }
+      if (Object.keys(rows).length) {
+        let k = R.months.indexOf(need);
+        if (k < 0) { R.months.push(need); k = R.months.length - 1; }
+        for (const st of M.stocks) {
+          const v = rows[st.id];
+          if (!R.rev[st.id]) { if (!v) continue; R.rev[st.id] = new Array(R.months.length).fill(0); }
+          while (R.rev[st.id].length < R.months.length) R.rev[st.id].push(0);
+          if (v) R.rev[st.id][k] = v;
+        }
+        for (const id of Object.keys(R.rev)) while (R.rev[id].length < R.months.length) R.rev[id].push(0);
+        added = true;
+      }
+    } catch (e) { err = e.message; }
+  }
+  attachRevenue(M, R);
+  Object.assign(M.revenue, { need, cover: coverOf(need), added, err });
+}
+// 下一個換股日：每月 revDay 日以後的第一個交易日
+function nextRevDay(date, closed) {
+  let d = date;
+  for (let k = 0; k < 80; k++) {
+    const n = nextTradingDay(d, closed);
+    if (Number(n.slice(8, 10)) >= P.revDay && (n.slice(0, 7) !== d.slice(0, 7) || Number(d.slice(8, 10)) < P.revDay)) return n;
+    d = n;
+  }
+  return null;
 }
 
 /* ---------- 12:00 的實際成交價：Yahoo 每分鐘資料（約一週內查得到） ---------- */
@@ -295,6 +348,46 @@ function planStrongBuys(ctx, state, t) {
       : `未持有的股票中排名第 ${k + 1}，近 ${P.rankDays} 日 ${pct((c.v - 1) * 100)}`,
   }));
 }
+/* ---------- 月營收動能：每月換股日收盤排出前 K 名，隔天中午賣掉不在名單裡的、買進名單裡還沒持有的 ---------- */
+function planRevMom(ctx, state, t) {
+  const { M } = ctx, S = state.strong, date = M.cal[t];
+  if (!(state.config.strongCapital > 0)) return;
+  if (!isRevDay(M.cal, t, P.revDay) && !S.revLate) return;
+  const need = ymAdd(date.slice(0, 7), -1);
+  // 傍晚那次營收還沒收齊（少於 9 成）時 needsWait 會先等；到了 21:00 那次就照現有的排，整個月都還沒有才延到下一個交易日
+  if (!M.revenue?.idx.has(need)) {
+    S.revLate = need;
+    ctx.notes.push(`${date} 是換股日，但 ${need} 的月營收還沒拿到，下一個交易日再換`);
+    return;
+  }
+  if (t === ctx.L && M.revenue.need === need && M.revenue.cover < 0.9) ctx.notes.push(`${need} 的月營收只收到約 ${Math.round(M.revenue.cover * 100)}%，照現有的排`);
+  if (S.revLate) ctx.notes.push(`${S.revLate} 的月營收晚到，${date} 才換股（回測是在 11 日後第一個交易日換）`);
+  delete S.revLate;
+  for (const o of pendingOf(state, 'strong', 'buy')) { o.status = 'cancelled'; o.note = '有新的換股名單，取消'; }
+  const top = revRank(M, P, t).slice(0, K), keep = new Set(top.map(c => c.st.id)), execDate = nextTradingDay(date, ctx.closed);
+  for (const p of S.positions) {
+    if (keep.has(p.id) || pendingOf(state, 'strong', 'sell').some(o => o.id === p.id)) continue;
+    addOrder(ctx, state, {
+      pot: 'strong', side: 'sell', id: p.id, name: p.name, market: p.market, when: 'noon',
+      signalDate: date, execDate, prevClose: p.lastPx, shares: p.shares, reason: 'rebal', why: `每月換股：不在 ${date} 的前 ${K} 名`,
+    });
+  }
+  const selling = new Set(pendingOf(state, 'strong', 'sell').map(o => o.id));
+  const held = new Set(S.positions.filter(p => !selling.has(p.id)).map(p => p.id));
+  const slots = K - S.positions.length + selling.size;
+  const budget = strongValue(ctx, state, t) / K;
+  top.forEach((c, k) => {
+    if (held.has(c.st.id) || k >= top.length) return;
+    if (pendingOf(state, 'strong', 'buy').length >= slots) return;
+    addOrder(ctx, state, {
+      pot: 'strong', side: 'buy', id: c.st.id, name: c.st.name, market: c.st.market, when: 'noon',
+      signalDate: date, execDate, prevClose: r2(c.st.close[c.i]),
+      budget: money(budget), planShares: Math.floor(budget / (c.st.close[c.i] * (1 + FEE))),
+      why: `月營收動能第 ${k + 1} 名：近 3 月營收比近 12 月平均 ${pct((c.r.r3 / c.r.r12 - 1) * 100)}${c.r.high12 ? `、${c.r.month} 營收創 12 個月新高` : ''}，近 ${P.revDays} 日平均每天 ${pct(c.v * 100)}`,
+    });
+  });
+  ctx.notes.push(`${date} 換股（用 ${need} 營收）：前 ${K} 名 ${top.map(c => `${c.st.id} ${c.st.name}`).join('、') || '（沒有股票符合）'}`);
+}
 function checkExits(ctx, state, t) {
   const date = ctx.M.cal[t];
   for (const p of state.strong.positions) {
@@ -304,7 +397,7 @@ function checkExits(ctx, state, t) {
     const b = ctx.dateIdx.get(p.buyDate), ib = b == null ? -1 : st.cal[b];
     if (ib < 0) continue;
     // 停損價：買價 −15% 與 60 日線取高者，用還原價判斷（除息不會誤觸）
-    const entry = p.buyPx * st.adj[ib] / st.close[ib], a = st.adj[i], line = sma(st.padj, i, P.exitMa), hard = entry * (1 - P.stopPct / 100), k = st.close[i] / a;
+    const entry = p.buyPx * st.adj[ib] / st.close[ib], a = st.adj[i], line = REVMOM ? NaN : sma(st.padj, i, P.exitMa), hard = entry * (1 - P.stopPct / 100), k = st.close[i] / a;
     p.stopPx = r2(Math.max(hard, Number.isFinite(line) ? line : 0) * k);
     p.ma60 = Number.isFinite(line) ? r2(line * k) : null;
     if (pendingOf(state, 'strong', 'sell').some(o => o.id === p.id)) continue;
@@ -425,6 +518,7 @@ function needsWait(ctx, state, t) {
   const missing = [...ids].filter(id => { const st = ctx.byId.get(id); return !st || st.cal[t] < 0; });
   if ((state.etf.shares > 0 || pendingOf(state, 'etf').length) && !(M.etf.close[t] > 0)) missing.push('0050');
   if (FOREIGN && M.foreign?.missing?.includes(date)) missing.push('外資買賣超');
+  if (REVMOM && isRevDay(M.cal, t, P.revDay) && (!M.revenue?.idx.has(ymAdd(date.slice(0, 7), -1)) || M.revenue.cover < 0.9)) missing.push('上個月營收');
   return missing.length ? `${date} 還缺 ${missing.join('、')} 的當天資料，等 21:00 那次再記` : null;
 }
 function init(ctx, config) {
@@ -433,7 +527,7 @@ function init(ctx, config) {
   if (etfCapital + strongCapital <= 0) throw new Error('paper/config.json 的帳戶金額都是 0');
   const state = {
     version: 1, note: '模擬帳戶，不會送出真實委託', config: { etfCapital, strongCapital, ...(Object.keys(STRATEGY).length ? { strategy: STRATEGY } : {}) }, rules: { strong: LABEL, etf: '大盤開關（0050＋60 日季線，每週看一次）' },
-    createdAt: ctx.runAt, initDate: date, startDate: nextTradingDay(date, ctx.closed), lastDate: date,
+    createdAt: ctx.runAt, initDate: date, startDate: REVMOM && !isRevDay(M.cal, t, P.revDay) ? nextTradingDay(nextRevDay(date, ctx.closed), ctx.closed) : nextTradingDay(date, ctx.closed), lastDate: date,
     etf: { cash: etfCapital, shares: 0, want: false, decidedWeek: null, gate: null, buyDate: null, buyPx: null, cost: 0, divs: 0 },
     strong: { cash: strongCapital, positions: [] },
     orders: [], events: [], daily: [{ date, etf: etfCapital, strong: strongCapital, total: etfCapital + strongCapital, etfCash: etfCapital, strongCash: strongCapital, held: 0 }], runs: [],
@@ -442,8 +536,9 @@ function init(ctx, config) {
   let k = t;
   if (!isWeekEnd(ctx, t)) { k = t - 1; while (k > 0 && !M.weekEnd[k]) k--; }
   decideGate(ctx, state, k, t, '開始記錄：');
-  planStrongBuys(ctx, state, t);
-  ctx.notes.push(`開始記錄：用 ${date} 收盤排出 ${state.startDate} 的第一批模擬單`);
+  if (REVMOM) planRevMom(ctx, state, t); else planStrongBuys(ctx, state, t);
+  if (REVMOM && !isRevDay(M.cal, t, P.revDay)) ctx.notes.push(`開始記錄：月營收動能每月換一次股，下一個換股日是 ${nextRevDay(date, ctx.closed)}（收盤排單），${state.startDate} 中午第一次成交，在那之前先放現金`);
+  else ctx.notes.push(`開始記錄：用 ${date} 收盤排出 ${state.startDate} 的第一批模擬單`);
   return state;
 }
 async function processDays(ctx, state) {
@@ -466,7 +561,7 @@ async function processDays(ctx, state) {
     settleEtfDivs(ctx, state, t);
     checkExits(ctx, state, t);
     state.daily.push(dailyRow(ctx, state, t));
-    planStrongBuys(ctx, state, t);
+    if (REVMOM) planRevMom(ctx, state, t); else planStrongBuys(ctx, state, t);
     if (isWeekEnd(ctx, t) && state.etf.decidedWeek !== weekKey(date)) decideGate(ctx, state, t, t);
     state.lastDate = date;
     processed.push(date);
@@ -578,6 +673,21 @@ async function main() {
     if (f.missing.length) ctx.notes.push(`外資買賣超還沒有 ${f.missing.join('、')}，那天的排名少算一天`);
     if (why) ctx.notes.push(why);
   }
+  if (REVMOM) {
+    const R = M.revenue;
+    // 還沒開始記錄時，要先有至少 13 個月的營收才開始；開始之後讀不到就是錯誤
+    const why = !R ? '回測網站還沒有月營收資料（data/revenue.json.gz）' : R.months < 13 ? `月營收只有 ${R.months} 個月（${R.first} → ${R.last}），還不夠算近 12 個月平均` : null;
+    if (why && !state) {
+      const lines = [`${why}，等每天的資料更新補齊後自動開始記錄`, ...ctx.notes];
+      writeJson('run.json', { at: ctx.runAt, ok: true, waiting: true, event: EVENT, dataDate: meta.lastDate, notes: lines });
+      console.log(lines.join('\n'));
+      stepSummary(lines);
+      return;
+    }
+    if (!R) throw new Error('讀不到回測網站的月營收資料（data/revenue.json.gz）');
+    if (R.added) ctx.notes.push(`${R.need} 月營收直接向公開資訊觀測站補抓（收到約 ${Math.round(R.cover * 100)}%）`);
+    if (R.err) ctx.notes.push(`向公開資訊觀測站補抓 ${R.need} 月營收失敗：${R.err}`);
+  }
   if (!state) state = init(ctx, config);
   else processed = await processDays(ctx, state);
   attachBacktest(ctx, state);
@@ -609,7 +719,7 @@ function annotate(level, title, lines) {
   console.log(`::${level} title=${t}::${body}`);
 }
 async function replay(days) {
-  if (path.dirname(DIR) === ROOT) throw new Error('重播要用 PAPER_DIR 指定暫存資料夾，不能寫進 paper/ 或 paper-foreign/');
+  if (path.dirname(DIR) === ROOT) throw new Error('重播要用 PAPER_DIR 指定暫存資料夾，不能寫進 paper/、paper-foreign/ 或 paper-revmom/');
   const now = taipeiNow(), notes = [];
   const config = readJson('config.json', null);
   if (!config) throw new Error(`找不到 ${DIR}/config.json`);
@@ -621,6 +731,12 @@ async function replay(days) {
     const fi = M.foreign?.first ? M.cal.indexOf(M.foreign.first) : -1;
     if (fi < 0 || fi + 22 > M.N - 6) { annotate('notice', `重播（${LABEL}）先跳過`, [M.foreign ? `外資資料只有 ${M.foreign.first} → ${M.foreign.last}，還不夠重播` : '回測網站還沒有外資資料']); return; }
     from = Math.max(from, fi + 22);
+  }
+  if (REVMOM) {
+    // 月營收要先有 12 個月：從營收第 13 個月的第一個交易日開始重播
+    const R = M.revenue, start = R?.first ? `${ymAdd(R.first, 12)}-01` : null, si = start ? M.cal.findIndex(d => d >= start) : -1;
+    if (si < 0 || si > M.N - 40) { annotate('notice', `重播（${LABEL}）先跳過`, [R ? `月營收只有 ${R.first} → ${R.last}，還不夠重播` : '回測網站還沒有月營收資料']); return; }
+    from = Math.max(from, si);
   }
   let state = null, ctx = null;
   const log = [];
