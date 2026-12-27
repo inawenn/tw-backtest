@@ -9,7 +9,7 @@ on:
     - cron: '0 13 * * 1-5'      # 台北 21:00 補跑：資料晚到，或傍晚那次在等持股的當天資料
   push:
     branches: [main]
-    paths: ['scripts/paper.mjs', '.github/workflows/paper.yml', 'paper/config.json']
+    paths: ['scripts/paper.mjs', 'site/engine.js', '.github/workflows/paper.yml', 'paper/config.json']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,17 @@ jobs:
 
       - name: 結算今天的模擬單、排出下一個交易日的模擬單
         run: node scripts/paper.mjs
+
+      # 改程式時多跑一次檢查：把最近 80 個交易日當成每天各跑一次，和回測比對；結果在這次執行的註記，不寫進 paper/
+      - name: 檢查：重播最近 80 個交易日
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          PAPER_DIR: ${{ runner.temp }}/replay
+          PAPER_REPLAY_DAYS: '80'
+        run: |
+          mkdir -p "$PAPER_DIR"
+          cp paper/config.json paper/holidays.json "$PAPER_DIR/"
+          node scripts/paper.mjs
 
       # 失敗時也存檔：paper/run.json 會寫下錯誤原因
       - name: 存進 GitHub（每天的單在成交前就有時間記錄，事後改不了）
