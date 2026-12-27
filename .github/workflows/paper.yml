@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # 排隊等著跑的那次也要拿最新的紀錄（觸發當時的版本可能已經過時，會重複記帳）
 
       - uses: actions/setup-node@v4
         with:
@@ -54,7 +56,12 @@ jobs:
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "模擬下單紀錄 $(TZ=Asia/Taipei date '+%F %H:%M')"
           for i in 1 2 3; do
-            git pull --rebase origin main && git push && exit 0
+            if ! git pull --rebase origin main; then
+              git rebase --abort
+              echo "::error::paper/ 在這次執行期間被改過，這次的紀錄不覆蓋、沒有存；下一次執行會從已存的紀錄接著算"
+              exit 1
+            fi
+            git push && exit 0
             sleep 5
           done
           exit 1

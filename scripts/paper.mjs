@@ -45,7 +45,7 @@ async function getJson(url, { tries = 3, timeout = 30000 } = {}) {
   for (let a = 0; a < tries; a++) {
     try {
       const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(timeout) });
-      if (r.status === 404) return null;
+      if (r.status >= 400 && r.status < 500 && r.status !== 429) return null; // 查無資料或超出範圍：不用再試
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.json();
     } catch (e) {
@@ -126,6 +126,7 @@ function pickNoon(res, date) {
 async function noonPrice(id, market, date) {
   const sym = `${id}${market === '上櫃' ? '.TWO' : '.TW'}`, key = `${sym}@${date}`;
   if (noonCache.has(key)) return noonCache.get(key);
+  if (Date.now() - Date.parse(`${date}T12:00:00+08:00`) > 30 * 864e5) return null; // 每分鐘資料只留最近幾天，太舊的不用查
   const p1 = Math.floor(Date.parse(`${date}T09:00:00+08:00`) / 1000), p2 = Math.floor(Date.parse(`${date}T13:35:00+08:00`) / 1000);
   let out = null;
   for (const host of YAHOO) {
