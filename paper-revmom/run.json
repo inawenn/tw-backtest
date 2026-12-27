@@ -1,0 +1,10 @@
+{
+ "at": "2026-12-27T14:15:55.563Z",
+ "ok": true,
+ "waiting": true,
+ "event": "push",
+ "dataDate": "2026-12-24",
+ "notes": [
+  "回測網站還沒有月營收資料（data/revenue.json.gz），等每天的資料更新補齊後自動開始記錄"
+ ]
+}
