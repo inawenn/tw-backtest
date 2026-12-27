@@ -1,0 +1,106 @@
+{
+ "version": 1,
+ "note": "模擬帳戶，不會送出真實委託",
+ "config": {
+  "etfCapital": 800000,
+  "strongCapital": 200000
+ },
+ "rules": {
+  "strong": "強勢股輪動 v3.1",
+  "etf": "大盤開關（0050＋60 日季線，每週看一次）"
+ },
+ "createdAt": "2026-12-27T04:09:15.836Z",
+ "initDate": "2026-12-24",
+ "startDate": "2026-12-28",
+ "lastDate": "2026-12-24",
+ "etf": {
+  "cash": 800000,
+  "shares": 0,
+  "want": false,
+  "decidedWeek": "2026-12-24",
+  "gate": {
+   "date": "2026-12-24",
+   "close": 38040.02,
+   "ma": 42644.99,
+   "on": false
+  },
+  "buyDate": null,
+  "buyPx": null,
+  "cost": 0,
+  "divs": 0
+ },
+ "strong": {
+  "cash": 200000,
+  "positions": []
+ },
+ "orders": [],
+ "events": [],
+ "daily": [
+  {
+   "date": "2026-12-24",
+   "etf": 800000,
+   "strong": 200000,
+   "total": 1000000,
+   "etfCash": 800000,
+   "strongCash": 200000,
+   "held": 0
+  }
+ ],
+ "runs": [
+  {
+   "at": "2026-12-27T04:09:15.836Z",
+   "event": "push",
+   "dataDate": "2026-12-24",
+   "processed": [],
+   "notes": [
+    "2026-12-24 加權指數在季線下，強勢股只賣不買",
+    "開始記錄：用 2026-12-24 收盤排出 2026-12-28 的第一批模擬單"
+   ]
+  }
+ ],
+ "backtest": null,
+ "summary": {
+  "asOf": "2026-12-24",
+  "dataDate": "2026-12-24",
+  "nextDay": "2026-12-28",
+  "start": {
+   "etf": 800000,
+   "strong": 200000,
+   "total": 1000000
+  },
+  "paper": {
+   "etf": 800000,
+   "strong": 200000,
+   "total": 1000000
+  },
+  "backtest": null,
+  "slippage": {
+   "count": 0,
+   "avgPct": null,
+   "worstPct": null,
+   "buyAvgPct": null,
+   "sellAvgPct": null,
+   "estimated": 0,
+   "etfNoonAvgPct": null
+  },
+  "late": 0,
+  "unfilled": 0,
+  "match": null,
+  "holdings": [],
+  "etf": {
+   "shares": 0,
+   "cash": 800000,
+   "value": 800000,
+   "want": false,
+   "gate": {
+    "date": "2026-12-24",
+    "close": 38040.02,
+    "ma": 42644.99,
+    "on": false
+   },
+   "buyDate": null,
+   "buyPx": null
+  }
+ },
+ "updated": "2026-12-27T04:09:15.836Z"
+}
