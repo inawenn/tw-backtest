@@ -19,6 +19,9 @@
   #chart svg { width: 100%; height: 180px; display: block; }
   .legend span { margin-right: 14px; font-size: 13px; }
   .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  .accts { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+  .accts a { font-size: 14px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; background: var(--surface); }
+  .accts a.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -31,10 +34,20 @@
 </header>
 
 <main class="wrap page">
+  <nav class="accts" aria-label="模擬帳戶">
+    <a id="tab-main" href="paper.html">v3.1：0050 大盤開關＋強勢股</a>
+    <a id="tab-foreign" href="paper.html?a=foreign">外資排名版（只有強勢股）</a>
+  </nav>
   <div id="status" class="status busy">讀取紀錄中…</div>
   <div id="out" hidden>
     <p id="headline" class="summary"></p>
     <div id="kpis" class="kpis"></div>
+
+    <div class="card" id="compareCard" hidden>
+      <div class="card-head"><h2>強勢股兩個版本並排</h2></div>
+      <div class="table-wrap"><table id="compare" class="tbl"></table></div>
+      <p id="compareNote" class="empty"></p>
+    </div>
 
     <div class="card">
       <div class="card-head"><h2 id="nextTitle">下一個交易日的模擬單</h2></div>
@@ -74,7 +87,8 @@
       <p><b>事後補記</b>：單子存檔時間晚於預定成交時間，表示那天的排程沒有準時跑，是之後補上的。真的自動下單時，這種單就會錯過。</p>
       <p><b>回測同期</b>：每次更新都用回測引擎把同一段期間重跑一次。模擬帳戶以整數股、實際中午價成交並把現金股利入帳；回測可買小數股、用估計價。差距會隨交易慢慢累積，筆數少的時候不代表什麼。</p>
       <p><b>沒有算到的</b>：最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資或配股。</p>
-      <p>規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
+      <p id="rulesMain">規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
+      <p id="rulesForeign" hidden>外資排名版：候選股、停損、60 日線、5 檔、中午成交和大盤季線開關都和 v3.1 一樣，只把「近 60 日漲幅排名」換成「外資近 20 日買超金額 ÷ 同期成交金額」排名（外資不含外資自營商，資料來自證交所與櫃買中心，每天盤後公布）。只有強勢股部分、起始 20 萬，和 v3.1 的強勢股部分一樣大，方便並排比較。2019～2026 回測 8.30 倍、最大跌幅 39%（v3.1 是 2.94 倍、64%），但最大的一筆賺錢來自 2020～21 年的長榮，2019、2020 兩年表現差；這裡是觀察用，看實際每天的單和回測差多少，不代表以後會贏。研究工具，不構成投資建議。</p>
     </div>
   </div>
 </main>
@@ -83,8 +97,13 @@
 (() => {
   const host = location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] : 'inawenn';
   const repo = location.hostname.endsWith('github.io') ? (location.pathname.split('/')[1] || 'tw-backtest') : 'tw-backtest';
-  const RAW = `https://raw.githubusercontent.com/${host}/${repo}/main/paper/`;
+  const ACCT = new URLSearchParams(location.search).get('a') === 'foreign' ? 'foreign' : 'main';
+  const DIRS = { main: 'paper', foreign: 'paper-foreign' };
+  const rawOf = a => `https://raw.githubusercontent.com/${host}/${repo}/main/${DIRS[a]}/`;
+  const RAW = rawOf(ACCT);
   const $ = id => document.getElementById(id);
+  $(`tab-${ACCT}`).classList.add('on');
+  if (ACCT === 'foreign') { document.title = '模擬下單紀錄：外資排名版'; $('rulesMain').hidden = true; $('rulesForeign').hidden = false; }
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n0 = v => (v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(v).toLocaleString('en-US'));
   const px = v => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
@@ -96,16 +115,46 @@
   const STATUS = { pending: '待成交', filled: '成交', unfilled: '沒成交', cancelled: '取消' };
   const table = (el, head, rows) => { el.innerHTML = `<thead><tr>${head.map(h => `<th class="${h[1] || ''}">${h[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`; };
 
-  async function load() {
-    const r = await fetch(`${RAW}state.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (r.status === 404) throw new Error('還沒有紀錄：第一次執行完成後才會出現。');
+  async function getState(a) {
+    const r = await fetch(`${rawOf(a)}state.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (r.status === 404) return null;
     if (!r.ok) throw new Error(`讀不到紀錄（HTTP ${r.status}）`);
     return r.json();
+  }
+  async function load() {
+    const S = await getState(ACCT);
+    if (!S) {
+      let why = '還沒有紀錄：第一次執行完成後才會出現。';
+      if (ACCT === 'foreign') {
+        const run = await fetch(`${RAW}run.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        why = `外資排名版還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : '等回測網站把外資資料補齊後，會自動開始。'}`;
+      }
+      throw new Error(why);
+    }
+    return S;
+  }
+
+  // 兩個版本的強勢股部分並排：各自從開始記錄算，另外用較晚開始的那天當共同起點
+  function compare(A, B) {
+    if (!A || !B) return;
+    const strongAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.strong; } return v; };
+    const common = A.initDate > B.initDate ? A.initDate : B.initDate;
+    const row = (name, S, self) => {
+      const s = S.summary, a = S.config.strongCapital, p = s.paper.strong, b = s.backtest?.strong ?? null, c0 = strongAt(S, common);
+      const buys = S.orders.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').length;
+      return `<tr><td class="l">${self ? `<b>${name}</b>` : name}</td><td>${md(S.startDate)}</td><td>${n0(a)}</td><td>${n0(p)}</td><td class="${cls(p - a)}">${sp((p / a - 1) * 100)}</td>
+        <td class="${b == null ? '' : cls(b - a)}">${b == null ? '—' : sp((b / a - 1) * 100)}</td><td class="${c0 ? cls(p - c0) : ''}">${c0 ? sp((p / c0 - 1) * 100) : '—'}</td><td>${s.holdings.length}</td><td>${buys}</td></tr>`;
+    };
+    table($('compare'), [['', 'l'], ['第一筆成交'], ['起始'], ['現在'], ['報酬'], ['回測同期'], [`從 ${md(common)} 收盤起`], ['持有檔數'], ['買進筆數']], [
+      row('v3.1：近 60 日漲幅排名', A, ACCT === 'main'), row('外資排名版：外資近 20 日買超排名', B, ACCT === 'foreign'),
+    ]);
+    $('compareNote').textContent = `v3.1 只算帳戶裡的強勢股部分（起始 ${n0(A.config.strongCapital)}），不含 0050。兩邊的候選、停損、均線和成交方式都一樣，只差排名方式。筆數少的時候差多少都不代表什麼，要看幾個月。`;
+    $('compareCard').hidden = false;
   }
 
   function render(S) {
     const s = S.summary, start = s.start.total, pend = S.orders.filter(o => o.status === 'pending');
-    $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/paper/orders.csv`;
+    $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/${DIRS[ACCT]}/orders.csv`;
     const age = (Date.now() - Date.parse(S.updated)) / 36e5;
     const parts = [];
     if (pend.length) {
@@ -147,7 +196,8 @@
     if (s.etf.shares > 0) hold.push(`<tr><td class="l">0050 元大台灣50</td><td>${n0(s.etf.shares)}</td><td>${md(s.etf.buyDate)}</td><td>${px(s.etf.buyPx)}</td><td>—</td><td>${n0(s.etf.value - s.etf.cash)}</td><td>—</td><td class="l">${g ? `指數 ${px(g.close)}，季線 ${px(g.ma)}（${md(g.date)}）` : ''}</td></tr>`);
     for (const h of s.holdings) hold.push(`<tr><td class="l">${esc(h.name)} ${esc(h.id)}</td><td>${n0(h.shares)}</td><td>${md(h.buyDate)}</td><td>${px(h.buyPx)}</td><td>${px(h.lastPx)}</td><td>${n0(h.value)}</td><td class="${cls(h.retPct)}">${sp(h.retPct)}</td><td class="l">停損價 ${px(h.stopPx)}${h.selling ? '<span class="tag bad">明天賣</span>' : ''}</td></tr>`);
     $('holdings').innerHTML = (hold.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>股數</th><th>買進日</th><th>買價</th><th>收盤</th><th>市值</th><th>報酬（含成本）</th><th class="l">備註</th></tr></thead><tbody>${hold.join('')}</tbody></table></div>` : '<p class="empty">目前全是現金。</p>')
-      + `<p class="empty">現金：0050 部分 ${n0(s.etf.cash)} 元，強勢股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關目前是「${s.etf.want ? '持有 0050' : '保留現金'}」。</p>`;
+      + (s.start.etf ? `<p class="empty">現金：0050 部分 ${n0(s.etf.cash)} 元，強勢股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關目前是「${s.etf.want ? '持有 0050' : '保留現金'}」。</p>`
+        : `<p class="empty">現金 ${n0(S.daily.at(-1).strongCash)} 元。</p>`);
 
     // 帳戶 vs 回測
     const btd = new Map((S.backtest?.daily || []).map(d => [d.date, d]));
@@ -209,8 +259,11 @@
     $('legend').innerHTML = `<span><i style="background:var(--series-1)"></i>模擬帳戶</span><span><i style="background:var(--series-2)"></i>回測同期</span><span class="muted">${md(pts[0].date)} → ${md(pts.at(-1).date)}，${n0(lo)}～${n0(hi)}</span>`;
   }
 
-  load().then(S => { render(S); $('status').hidden = true; $('out').hidden = false; })
-    .catch(e => { const st = $('status'); st.classList.remove('busy'); st.classList.add('error'); st.textContent = e.message || String(e); });
+  load().then(async S => {
+    render(S); $('status').hidden = true; $('out').hidden = false;
+    const other = await getState(ACCT === 'main' ? 'foreign' : 'main').catch(() => null);
+    if (other) compare(ACCT === 'main' ? S : other, ACCT === 'main' ? other : S);
+  }).catch(e => { const st = $('status'); st.classList.remove('busy'); st.classList.add('error'); st.textContent = e.message || String(e); });
 })();
 </script>
 </body>

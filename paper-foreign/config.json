@@ -1,0 +1,6 @@
+{
+  "label": "外資排名版",
+  "etfCapital": 0,
+  "strongCapital": 200000,
+  "strategy": { "rankBy": "foreign20" }
+}

@@ -3,12 +3,14 @@
 // 隔天收盤後用 Yahoo 每分鐘資料記下 12:00 的實際成交價（0050 用開盤價），並和同一段期間的回測比較。
 // 規則、漲跌停判斷與選股都直接用 site/engine.js，和回測網站同一份。
 // 用法：node scripts/paper.mjs（帳戶金額在 paper/config.json；紀錄寫在 paper/）
+//       PAPER_DIR=paper-foreign node scripts/paper.mjs ——外資排名版（同樣的候選改依外資近 20 日買超比例排名，只有強勢股部分，和 v3.1 並排觀察）
 // 檢查：PAPER_REPLAY_DAYS=60 PAPER_DIR=暫存資料夾 node scripts/paper.mjs ——把最近 60 個交易日當成每天跑一次重播，結果和回測比對（不寫進 paper/）
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, canFill, makePasses, rankList, roundTick, sma } from '../site/engine.js';
+import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, attachForeign, canFill, makePasses, rankList, roundTick, sma } from '../site/engine.js';
+import { fetchForeignDay } from './foreign.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = process.env.PAPER_DIR ? path.resolve(process.env.PAPER_DIR) : path.join(ROOT, 'paper');
@@ -18,8 +20,14 @@ const SITE = process.env.PAPER_SITE || `https://${OWNER}.github.io/${NAME}/`;
 const EVENT = process.env.GITHUB_EVENT_NAME || 'local';
 const YAHOO = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const P = sanitize({});           // 強勢股輪動 v3.1：和回測網站的預設方案相同，參數不調
+// 策略：config.json 沒有 strategy 時就是強勢股輪動 v3.1（和回測網站的預設方案相同，參數不調）。
+// paper-foreign/ 的帳戶用 { "rankBy": "foreign20" }：同樣的候選，改依外資近 20 日買超比例排名（觀察用）
+const CONFIG0 = (() => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8')) || {}; } catch { return {}; } })();
+const STRATEGY = CONFIG0.strategy && typeof CONFIG0.strategy === 'object' ? CONFIG0.strategy : {};
+const P = sanitize(STRATEGY);
 const K = P.pickMax;
+const FOREIGN = P.rankBy === 'foreign20';
+const LABEL = String(CONFIG0.label || '強勢股輪動 v3.1');
 const WAIT_UNTIL = '20:45';       // 持股的當天資料還沒到齊時，傍晚那次先不記，等 21:00 那次
 const RUNS_KEEP = 120;
 
@@ -104,7 +112,42 @@ async function loadMarket(now, closed) {
   const buf = Buffer.from(await r.arrayBuffer());
   let text;
   try { text = zlib.gunzipSync(buf).toString('utf8'); } catch { text = buf.toString('utf8'); }
-  return { M: decode(JSON.parse(text)), meta };
+  const M = decode(JSON.parse(text));
+  if (FOREIGN) await loadForeign(M, meta, now);
+  return { M, meta };
+}
+
+// 外資排名版：讀網站另存的外資資料；最新一兩天還沒進去時，直接向證交所、櫃買中心補抓（各一次請求）。
+// 網站還沒有外資資料時 M.foreign 留空，由 main／replay 決定要等還是報錯
+async function loadForeign(M, meta, now) {
+  const r = await fetch(`${SITE}data/foreign.json.gz?v=${encodeURIComponent(meta.version || Date.now())}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(180000) });
+  if (r.status === 404) return;
+  if (!r.ok) throw new Error(`下載外資資料失敗：HTTP ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  let F;
+  try { F = JSON.parse(zlib.gunzipSync(buf).toString('utf8')); } catch { F = JSON.parse(buf.toString('utf8')); }
+  const have = new Set(F.dates), missing = M.cal.slice(-5).filter(d => !have.has(d) && d > (F.dates.at(-1) || ''));
+  const added = [];
+  for (const d of missing) {
+    let a = null, b = null;
+    try { a = await fetchForeignDay('twse', d); await sleep(1500); b = await fetchForeignDay('tpex', d); } catch { /* 還沒公布或暫時連不上：這天先不算 */ }
+    if (!a || !b) continue;
+    F.dates.push(d);
+    const unit = F.unit || 1;
+    for (const st of M.stocks) {
+      const v = Math.round((a[st.id] ?? b[st.id] ?? 0) / unit);
+      if (!F.net[st.id]) { if (!v) continue; F.net[st.id] = new Array(F.dates.length - 1).fill(0); }
+      F.net[st.id].push(v);
+    }
+    for (const id of Object.keys(F.net)) while (F.net[id].length < F.dates.length) F.net[id].push(0);
+    added.push(d);
+  }
+  attachForeign(M, F);
+  const got = new Set(F.dates);
+  M.foreign.added = added;
+  M.foreign.missing = missing.filter(d => !added.includes(d));
+  M.foreign.recent = M.cal.slice(-20).filter(d => got.has(d)).length; // 最近 20 個交易日裡有外資資料的天數
+  M.foreign.now = now;
 }
 
 /* ---------- 12:00 的實際成交價：Yahoo 每分鐘資料（約一週內查得到） ---------- */
@@ -247,7 +290,9 @@ function planStrongBuys(ctx, state, t) {
     pot: 'strong', side: 'buy', id: c.st.id, name: c.st.name, market: c.st.market, when: 'noon',
     signalDate: date, execDate, prevClose: r2(c.st.close[c.i]),
     budget: money(budget), planShares: Math.floor(budget / (c.st.close[c.i] * (1 + FEE))),
-    why: `未持有的股票中排名第 ${k + 1}，近 ${P.rankDays} 日 ${pct((c.v - 1) * 100)}`,
+    why: FOREIGN
+      ? `未持有的股票中外資買超排名第 ${k + 1}，近 20 日外資買超占成交 ${Number.isFinite(c.f) ? pct(c.f * 100) : '（資料不足）'}，近 ${P.rankDays} 日 ${pct((c.v - 1) * 100)}`
+      : `未持有的股票中排名第 ${k + 1}，近 ${P.rankDays} 日 ${pct((c.v - 1) * 100)}`,
   }));
 }
 function checkExits(ctx, state, t) {
@@ -379,6 +424,7 @@ function needsWait(ctx, state, t) {
   const ids = new Set([...state.strong.positions.map(p => p.id), ...state.orders.filter(o => o.status === 'pending' && o.pot === 'strong' && o.execDate <= date).map(o => o.id)]);
   const missing = [...ids].filter(id => { const st = ctx.byId.get(id); return !st || st.cal[t] < 0; });
   if ((state.etf.shares > 0 || pendingOf(state, 'etf').length) && !(M.etf.close[t] > 0)) missing.push('0050');
+  if (FOREIGN && M.foreign?.missing?.includes(date)) missing.push('外資買賣超');
   return missing.length ? `${date} 還缺 ${missing.join('、')} 的當天資料，等 21:00 那次再記` : null;
 }
 function init(ctx, config) {
@@ -386,7 +432,7 @@ function init(ctx, config) {
   const etfCapital = Math.max(0, Math.round(Number(config.etfCapital) || 0)), strongCapital = Math.max(0, Math.round(Number(config.strongCapital) || 0));
   if (etfCapital + strongCapital <= 0) throw new Error('paper/config.json 的帳戶金額都是 0');
   const state = {
-    version: 1, note: '模擬帳戶，不會送出真實委託', config: { etfCapital, strongCapital }, rules: { strong: '強勢股輪動 v3.1', etf: '大盤開關（0050＋60 日季線，每週看一次）' },
+    version: 1, note: '模擬帳戶，不會送出真實委託', config: { etfCapital, strongCapital, ...(Object.keys(STRATEGY).length ? { strategy: STRATEGY } : {}) }, rules: { strong: LABEL, etf: '大盤開關（0050＋60 日季線，每週看一次）' },
     createdAt: ctx.runAt, initDate: date, startDate: nextTradingDay(date, ctx.closed), lastDate: date,
     etf: { cash: etfCapital, shares: 0, want: false, decidedWeek: null, gate: null, buyDate: null, buyPx: null, cost: 0, divs: 0 },
     strong: { cash: strongCapital, positions: [] },
@@ -433,7 +479,7 @@ function attachBacktest(ctx, state) {
   const { M } = ctx, cfg = state.config, last = state.lastDate;
   if (!ctx.dateIdx.has(state.startDate) || last < state.startDate) { state.backtest = null; return; }
   // 強勢股從開始記錄那天收盤算起（隔天中午第一次買）；0050 從第一個成交日算起（開盤依上一次每週判斷買進），和模擬帳戶同一個起點
-  const rs = cfg.strongCapital > 0 ? run(M, { start: state.initDate, end: last, capital: cfg.strongCapital, weight: 100 }) : null;
+  const rs = cfg.strongCapital > 0 ? run(M, { ...STRATEGY, start: state.initDate, end: last, capital: cfg.strongCapital, weight: 100 }) : null;
   const re = cfg.etfCapital > 0 ? run(M, { start: state.startDate, end: last, capital: cfg.etfCapital, weight: 0, etfMode: 'gate' }) : null;
   const navAt = (r, d) => { if (!r) return 0; if (d < r.dates[0]) return 1; const k = r.dates.indexOf(d); return k >= 0 ? r.nav[k] : null; };
   const daily = state.daily.map(row => {
@@ -504,7 +550,7 @@ function ordersCsv(state) {
 }
 function stepSummary(lines) {
   const f = process.env.GITHUB_STEP_SUMMARY;
-  if (f) fs.appendFileSync(f, `## 模擬下單紀錄\n\n${lines.map(l => `- ${l}`).join('\n')}\n`);
+  if (f) fs.appendFileSync(f, `## 模擬下單紀錄（${path.basename(DIR)}：${LABEL}）\n\n${lines.map(l => `- ${l}`).join('\n')}\n`);
 }
 
 async function main() {
@@ -516,6 +562,22 @@ async function main() {
   const ctx = makeCtx(M, closed, now);
   ctx.notes.push(...notes);
   let state = readJson('state.json', null), processed = [];
+  if (FOREIGN) {
+    const f = M.foreign;
+    // 還沒開始記錄時，外資資料要先有最近 20 個交易日才開始；開始之後讀不到就是錯誤
+    const why = !f ? '回測網站還沒有外資資料（data/foreign.json.gz）' : f.recent < 18 ? `外資資料最近 20 個交易日只有 ${f.recent} 天（${f.first} → ${f.last}）` : null;
+    if (why && !state) {
+      const lines = [`${why}，還不能排名；等每天的資料更新把外資資料補齊後自動開始記錄`, ...ctx.notes];
+      writeJson('run.json', { at: ctx.runAt, ok: true, waiting: true, event: EVENT, dataDate: meta.lastDate, notes: lines });
+      console.log(lines.join('\n'));
+      stepSummary(lines);
+      return;
+    }
+    if (!f) throw new Error('讀不到回測網站的外資資料（data/foreign.json.gz）');
+    if (f.added.length) ctx.notes.push(`外資買賣超 ${f.added.join('、')} 直接向證交所、櫃買中心補抓`);
+    if (f.missing.length) ctx.notes.push(`外資買賣超還沒有 ${f.missing.join('、')}，那天的排名少算一天`);
+    if (why) ctx.notes.push(why);
+  }
   if (!state) state = init(ctx, config);
   else processed = await processDays(ctx, state);
   attachBacktest(ctx, state);
@@ -547,15 +609,22 @@ function annotate(level, title, lines) {
   console.log(`::${level} title=${t}::${body}`);
 }
 async function replay(days) {
-  if (DIR === path.join(ROOT, 'paper')) throw new Error('重播要用 PAPER_DIR 指定另一個資料夾，不能寫進 paper/');
+  if (path.dirname(DIR) === ROOT) throw new Error('重播要用 PAPER_DIR 指定暫存資料夾，不能寫進 paper/ 或 paper-foreign/');
   const now = taipeiNow(), notes = [];
   const config = readJson('config.json', null);
   if (!config) throw new Error(`找不到 ${DIR}/config.json`);
   const closed = await loadHolidays(now, notes);
   const { M } = await loadMarket(now, closed);
+  let from = Math.max(300, M.N - 1 - days);
+  if (FOREIGN) {
+    // 外資資料是逐日補齊的：重播只從外資資料滿 20 天之後開始
+    const fi = M.foreign?.first ? M.cal.indexOf(M.foreign.first) : -1;
+    if (fi < 0 || fi + 22 > M.N - 6) { annotate('notice', `重播（${LABEL}）先跳過`, [M.foreign ? `外資資料只有 ${M.foreign.first} → ${M.foreign.last}，還不夠重播` : '回測網站還沒有外資資料']); return; }
+    from = Math.max(from, fi + 22);
+  }
   let state = null, ctx = null;
   const log = [];
-  for (let L = Math.max(300, M.N - 1 - days); L < M.N; L++) {
+  for (let L = from; L < M.N; L++) {
     const date = M.cal[L];
     ctx = makeCtx(M, closed, { date, hm: '21:00' }, L);
     ctx.runAt = new Date(`${date}T21:00:00+08:00`).toISOString();
@@ -578,7 +647,7 @@ async function replay(days) {
   const s = state.summary, b = s.backtest, O = state.orders, base = s.start.total;
   const fmt = v => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
   const count = pot => Object.entries(O.filter(o => o.pot === pot).reduce((c, o) => ({ ...c, [o.status]: (c[o.status] || 0) + 1 }), {})).map(([k, v]) => `${STATUS[k]} ${v}`).join('、') || '沒有';
-  annotate('notice', `重播 ${state.initDate} → ${state.lastDate}`, [
+  annotate('notice', `重播（${LABEL}）${state.initDate} → ${state.lastDate}`, [
     `${state.daily.length - 1} 個交易日；模擬帳戶 ${fmt(s.paper.total)}（${pct((s.paper.total / base - 1) * 100)}）：0050 ${fmt(s.paper.etf)}、強勢股 ${fmt(s.paper.strong)}`,
     b ? `回測同期 ${fmt(b.total)}（${pct((b.total / base - 1) * 100)}）：0050 ${fmt(b.etf)}、強勢股 ${fmt(b.strong)}；差 ${fmt(s.paper.total - b.total)}` : '回測：沒有',
     `強勢股單：${count('strong')}；0050 單：${count('etf')}`,
@@ -588,15 +657,15 @@ async function replay(days) {
     `股利入帳 ${state.events.length} 筆共 ${fmt(state.events.reduce((x, e) => x + e.amount, 0))} 元；持有：${s.holdings.map(h => `${h.id} ${h.shares} 股`).join('、') || '無'}${s.etf.shares ? `、0050 ${s.etf.shares} 股` : ''}`,
     `查價測試：${probe.join('；')}`,
   ]);
-  if (state.events.length) annotate('notice', `重播的股利入帳（${state.events.length} 筆）`, state.events.slice(-20).map(e => `${e.date} ${e.id} ${e.name} ${e.amount} 元`));
+  if (state.events.length) annotate('notice', `${LABEL}：重播的股利入帳（${state.events.length} 筆）`, state.events.slice(-20).map(e => `${e.date} ${e.id} ${e.name} ${e.amount} 元`));
   const bt = new Map((state.backtest?.trades || []).map(x => [`${x.id}@${x.buyDate}`, x]));
   const rows = O.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').map(o => {
     const sell = O.find(x => x.pot === 'strong' && x.side === 'sell' && x.status === 'filled' && x.id === o.id && x.buyDate === o.fillDate), x = bt.get(`${o.id}@${o.fillDate}`);
     return `${o.id} ${o.fillDate.slice(5)} 買 ${o.px}${o.est ? '' : '（實價）'} ${o.shares} 股 → ${sell ? `${sell.fillDate.slice(5)} 賣 ${sell.px} ${sell.retPct}%` : '持有'}｜回測 ${x ? `買 ${x.buyPx} → ${x.sellDate ? `${x.sellDate.slice(5)} 賣 ${x.sellPx}` : '持有'} ${x.retPct}%` : '沒買'}`;
   });
-  if (rows.length) annotate('notice', `重播的強勢股交易（最近 ${Math.min(rows.length, 30)} 筆）`, rows.slice(-30));
+  if (rows.length) annotate('notice', `${LABEL}：重播的強勢股交易（最近 ${Math.min(rows.length, 30)} 筆）`, rows.slice(-30));
   const odd = O.filter(o => o.status === 'unfilled' || o.status === 'cancelled').map(o => `${o.no} ${STATUS[o.status]}：${o.note || ''}`);
-  if (odd.length || log.length) annotate('notice', '重播的沒成交、取消與提醒', [...odd.slice(-15), ...[...new Set(log)].slice(-15)]);
+  if (odd.length || log.length) annotate('notice', `${LABEL}：重播的沒成交、取消與提醒`, [...odd.slice(-15), ...[...new Set(log)].slice(-15)]);
 
   // 明顯錯誤就讓這一步失敗（GitHub 會寄信）
   const errors = [];
@@ -605,8 +674,8 @@ async function replay(days) {
   if (state.strong.positions.length > K) errors.push(`強勢股持有 ${state.strong.positions.length} 檔，超過 ${K}`);
   if (new Set(O.map(o => o.no)).size !== O.length) errors.push('單號重複');
   if (O.some(o => o.late)) errors.push('重播不該有事後補記的單');
-  if (errors.length) { annotate('error', '重播檢查沒過', errors); process.exitCode = 1; }
-  else if (b && Math.abs(s.paper.total - b.total) / base > 0.02) annotate('warning', '重播和回測差超過 2%', [`模擬 ${fmt(s.paper.total)}、回測 ${fmt(b.total)}：看上面的交易比對`]);
+  if (errors.length) { annotate('error', `重播檢查沒過（${LABEL}）`, errors); process.exitCode = 1; }
+  else if (b && Math.abs(s.paper.total - b.total) / base > 0.02) annotate('warning', `重播和回測差超過 2%（${LABEL}）`, [`模擬 ${fmt(s.paper.total)}、回測 ${fmt(b.total)}：看上面的交易比對`]);
 }
 
 const REPLAY_DAYS = Math.floor(Number(process.env.PAPER_REPLAY_DAYS) || 0);
