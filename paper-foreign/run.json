@@ -1,0 +1,10 @@
+{
+ "at": "2026-12-27T12:15:40.395Z",
+ "ok": true,
+ "waiting": true,
+ "event": "push",
+ "dataDate": "2026-12-24",
+ "notes": [
+  "回測網站還沒有外資資料（data/foreign.json.gz），還不能排名；等每天的資料更新把外資資料補齊後自動開始記錄"
+ ]
+}
