@@ -271,12 +271,12 @@ async function buildForeign() {
   console.log(`[外資] ${info.days}/${info.of} 天（${info.first} → ${info.last}），${(fgz.length / 1e6).toFixed(2)} MB，${Math.round((Date.now() - t1) / 1000)} 秒；${srcLine}`);
   return { ...info, srcLine };
 }
-/* ---------- 月營收：模擬下單「月營收動能版」用，另存 revenue.json.gz（回測網站本身不下載） ---------- */
+/* ---------- 月營收：月營收動能（回測網站的方案與模擬下單）用，另存 revenue.json.gz ---------- */
 // 每月 4 頁（上市、上櫃 × 本國、KY），新的月份先抓、再往回補到 2017 年 1 月，每 2.5～3.5 秒一次；和外資同時抓（不同主機）。
 // 次月 15 日以後抓到的才算定稿存進 .cache/revenue；之前抓到的（公告期間）下次會重抓。這段失敗不影響網站部署。
 const R_FROM = '2017-01', R_GAP = 2500;
 async function buildRevenue() {
-  const t1 = Date.now(), deadline = t1 + (Number(process.env.FOREIGN_BUDGET_MIN) || 10) * 60e3;
+  const t1 = Date.now(), deadline = t1 + (Number(process.env.REVENUE_BUDGET_MIN || process.env.FOREIGN_BUDGET_MIN) || 10) * 60e3;
   const dir = path.join(ROOT, '.cache', 'revenue'), fileOf = (mk, ky, ym) => path.join(dir, `${mk}${ky}_${ym}.json`);
   fs.mkdirSync(dir, { recursive: true });
   const latest = ymAdd(NOW.date.slice(0, 7), -1), months = [];

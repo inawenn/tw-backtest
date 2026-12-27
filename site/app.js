@@ -7,6 +7,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 /* ---------- 表單定義 ---------- */
 const WHEN = [['noon', '隔天中午（開盤與收盤的中間價）'], ['open', '隔天開盤'], ['close', '隔天收盤']];
 const strongOn = p => p.weight > 0;
+const rotOn = p => p.weight > 0 && p.mode !== 'revmom', revOn = p => p.weight > 0 && p.mode === 'revmom';
 const F = (key, label, o = {}) => ({ key, label, ...o });
 const GROUPS = [
   { title: '基本設定', fields: [
@@ -14,6 +15,7 @@ const GROUPS = [
     F('end', '結束日期', { type: 'date', help: '空白＝到最新資料' }),
     F('capital', '初始資金', { unit: '元', step: 10000 }),
     F('weight', '強勢股占資金', { unit: '%', step: 5, help: '100＝全部買強勢股；其餘資金照下一欄處理' }),
+    F('mode', '強勢股策略', { type: 'select', show: strongOn, options: [['rotation', '強勢股輪動（每天補位）'], ['revmom', '月營收動能（每月換股）']] }),
     F('etfMode', '其餘資金', { type: 'select', show: p => p.weight < 100, options: [['hold', '0050 抱住不動'], ['gate', '0050 大盤開關（指數在均線上才持有）'], ['cash', '放現金（不計利息）']] }),
     F('rebalance', '每年最後一個交易日調回原比例', { type: 'check', show: p => p.weight > 0 && p.weight < 100 }),
   ] },
@@ -21,23 +23,30 @@ const GROUPS = [
     F('gateMa', '加權指數均線', { unit: '日', help: '收盤在均線之上持有 0050，否則換成現金' }),
     F('gateCheck', '多久檢查一次', { type: 'select', options: [['week', '每週最後一個交易日'], ['day', '每個交易日']] }),
   ] },
-  { title: '強勢股：選股範圍', show: strongOn, fields: [
+  { title: '月營收動能', show: revOn, fields: [
+    F('revPool', '成交值前幾名', { unit: '名', help: '依近 20 日成交值排名，股價 10 元以上；最多 250' }),
+    F('revDay', '每月幾日以後換股', { unit: '日', help: '月營收在次月 10 日前公告，所以預設 11 日以後的第一個交易日收盤排名' }),
+    F('revDays', '漲幅排名天數', { unit: '日', help: '依近 N 日平均漲幅由高到低；另須近 3 月營收高於 12 月平均、站上 20／60／120 日線' }),
+    F('pickMax', '最多持有', { unit: '檔', help: '資金平均分給每一檔；停損賣掉的那格等下個月' }),
+    F('stopPct', '停損', { unit: '%', help: '收盤跌到買價 −N%，隔一個交易日賣；0＝不設' }),
+  ] },
+  { title: '強勢股：選股範圍', show: rotOn, fields: [
     F('poolMax', '成交值前幾名', { unit: '名', help: '依近 20 日平均成交值排名，最多 200' }),
     F('moneyMin', '20 日平均成交值', { unit: '億以上', step: 0.1 }),
     F('priceMin', '股價', { unit: '元以上' }),
     F('barsMin', '上市滿', { unit: '交易日', help: '約 250 個交易日＝一年' }),
   ] },
-  { title: '強勢股：買進', show: strongOn, fields: [
+  { title: '強勢股：買進', show: rotOn, fields: [
     F('fastMa', '短均線', { unit: '日', help: '收盤 > 短均線 > 長均線才買；0＝不看' }),
     F('slowMa', '長均線', { unit: '日' }),
     F('rankDays', '漲幅排名天數', { unit: '日', help: '近 N 日漲幅須為正，由高到低買' }),
     F('marketMa', '大盤濾網', { unit: '日線', help: '加權指數在 N 日線之上才買；0＝不看' }),
-    F('pickMax', '最多持有', { unit: '檔', help: '資金平均分給每一檔' }),
+    F('pickMaxR', '最多持有', { unit: '檔', help: '資金平均分給每一檔', alias: 'pickMax' }),
     F('sectorMax', '同產業最多', { unit: '檔', help: '0＝不限' }),
     F('refill', '賣掉後何時補股票', { type: 'select', options: [['day', '隔一個交易日就補'], ['week', '等到每週最後一個交易日']] }),
   ] },
-  { title: '強勢股：賣出（任一條件成立，隔一個交易日賣）', show: strongOn, fields: [
-    F('stopPct', '停損', { unit: '%', help: '收盤跌到買價 −N%；0＝不設' }),
+  { title: '強勢股：賣出（任一條件成立，隔一個交易日賣）', show: rotOn, fields: [
+    F('stopPctR', '停損', { unit: '%', help: '收盤跌到買價 −N%；0＝不設', alias: 'stopPct' }),
     F('exitMa', '跌破均線', { unit: '日線', help: '收盤跌破就賣；0＝不看' }),
     F('takeProfitPct', '停利', { unit: '%', step: 5, help: '收盤漲到買價 +N%；0＝不設' }),
     F('trailPct', '高點回落', { unit: '%', help: '從買進後最高收盤回落 N%；0＝不設' }),
@@ -86,7 +95,8 @@ function fieldRow(f) {
     row.append(el('label', { for: id }, f.label), sel);
   } else {
     const inp = el('input', { type: f.type || 'number', id, name: f.key, step: f.step ?? 1 });
-    if (LIMITS[f.key]) { inp.min = LIMITS[f.key][0]; inp.max = LIMITS[f.key][1]; inp.inputMode = 'decimal'; }
+    const lim = LIMITS[f.alias || f.key];
+    if (lim) { inp.min = lim[0]; inp.max = lim[1]; inp.inputMode = 'decimal'; }
     const ctl = el('div', { class: 'ctl' }, inp);
     if (f.unit) ctl.append(el('span', { class: 'unit' }, f.unit));
     row.append(el('label', { for: id }, f.label), ctl);
@@ -95,12 +105,14 @@ function fieldRow(f) {
   if (f.type === 'date') row.append(el('div', { class: 'field-error', id: 'err_' + f.key, hidden: '' }));
   return row;
 }
+// 「最多持有」「停損」在兩種強勢股策略各有一格（pickMaxR／stopPctR 是輪動那格），對應同一個參數
+const ALIAS = { pickMaxR: 'pickMax', stopPctR: 'stopPct' };
 function fillForm() {
-  for (const k of Object.keys(DEFAULTS)) {
-    const inp = $('f_' + k);
+  for (const k of [...Object.keys(DEFAULTS), ...Object.keys(ALIAS)]) {
+    const inp = $('f_' + k), v = P[ALIAS[k] || k];
     if (!inp) continue;
-    if (inp.type === 'checkbox') inp.checked = !!P[k];
-    else inp.value = P[k] ?? '';
+    if (inp.type === 'checkbox') inp.checked = !!v;
+    else inp.value = v ?? '';
   }
   updateVisibility();
 }
@@ -111,6 +123,8 @@ function readForm() {
     if (!inp) continue;
     raw[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
   }
+  // 只採用目前看得到的那一格
+  if (raw.mode !== 'revmom') for (const [a, k] of Object.entries(ALIAS)) { const inp = $('f_' + a); if (inp) raw[k] = inp.value; }
   const next = sanitize(raw);
   if (!$('f_end').value) next.end = '';
   return next;
@@ -167,7 +181,7 @@ worker.onmessage = ({ data }) => {
   } else if (data.type === 'ready') {
     info = data.info;
     for (const k of ['start', 'end']) { $('f_' + k).min = info.minStart; $('f_' + k).max = info.lastDate; }
-    $('dataInfo').textContent = `資料到 ${fmtDate(info.lastDate)}・${info.stocks} 檔股票・更新於 ${new Date(info.updated).toLocaleString('zh-TW', { hour12: false })}・最早可從 ${fmtDate(info.minStart)} 開始`;
+    $('dataInfo').textContent = `資料到 ${fmtDate(info.lastDate)}・${info.stocks} 檔股票・更新於 ${new Date(info.updated).toLocaleString('zh-TW', { hour12: false })}・最早可從 ${fmtDate(info.minStart)} 開始${info.revenue ? `・月營收 ${info.revenue.first.replace('-', '/')} → ${info.revenue.last.replace('-', '/')}` : ''}`;
     requestRun(0);
   } else if (data.type === 'result') {
     if (data.id !== runId) return;
@@ -227,7 +241,8 @@ async function startLoad() {
     const meta = await (await fetch('data/meta.json', { cache: 'no-store' })).json();
     url += `?v=${encodeURIComponent(meta.version)}`;
   } catch { url += `?t=${Date.now()}`; }
-  worker.postMessage({ type: 'load', url: new URL(url, location.href).href });
+  const revUrl = new URL(`data/revenue.json.gz${url.slice(url.indexOf('?'))}`, location.href).href;
+  worker.postMessage({ type: 'load', url: new URL(url, location.href).href, revUrl });
 }
 
 /* ---------- 格式 ---------- */
@@ -260,7 +275,8 @@ function render(r) {
   const p = r.params, cap = p.capital, s = r.stats, b = r.benchStats, end = r.dates.at(-1), diff = cap * (s.mult - b.mult);
   const dd = s.ddTo ? `最大回撤 ${pct(s.mdd, 0)}（${fmtDate(s.ddFrom)} 高點到 ${fmtDate(s.ddTo)} 低點，${s.ddBack ? `${fmtDate(s.ddBack)} 回到高點` : '到現在還沒回到高點'}）。` : '期間沒有回撤。';
   $('summary').innerHTML = `${fmtDate(r.dates[0])} 投入 ${wan(cap)}，到 ${fmtDate(end)} 變成 <b>${wan(cap * s.mult)}</b>（<span class="${cls(s.mult - 1)}">${spct(s.mult - 1)}</span>，年化 ${pct(s.cagr)}）。`
-    + `同期 0050 抱住變成 ${wan(cap * b.mult)}（年化 ${pct(b.cagr)}），${Math.abs(diff) < 1 ? '兩者一樣' : `你的設定${diff > 0 ? '多' : '少'} ${wan(Math.abs(diff))}`}。${dd}`;
+    + `同期 0050 抱住變成 ${wan(cap * b.mult)}（年化 ${pct(b.cagr)}），${Math.abs(diff) < 1 ? '兩者一樣' : `你的設定${diff > 0 ? '多' : '少'} ${wan(Math.abs(diff))}`}。${dd}`
+    + revNote(r);
 
   const ts = r.tradeStats, kpi = (k, v, sub, c = '') => `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${sub}</div></div>`;
   $('kpis').innerHTML = [
@@ -277,6 +293,16 @@ function render(r) {
   renderNow(r);
   renderTrades(r);
   renderEtf(r);
+}
+
+// 月營收動能要有換股日前 12 個月的營收；網站的月營收還在往回補時，之前的月份沒有名單、那部分放現金
+function revNote(r) {
+  const v = r.revmom;
+  if (!v) return '';
+  if (!v.first) return '<br><b>月營收資料沒有載入，月營收動能部分全程放現金，請重新整理。</b>';
+  const ready = ym => { let [y, m] = ym.split('-').map(Number); m += 12; if (m > 12) { m -= 12; y++; } return `${y}-${String(m).padStart(2, '0')}`; };
+  const from = ready(v.first);
+  return r.dates[0].slice(0, 7) < from ? `<br><b>月營收資料目前從 ${v.first.replace('-', '/')} 起（每天自動往回補到 2017 年），${from.replace('-', '/')} 以前月營收動能部分放現金，這段結果偏低。</b>` : '';
 }
 
 function drawCharts() {
@@ -396,7 +422,7 @@ function renderNow(r) {
     if (r.next) {
       for (const s of r.next.sells) acts.push(`賣出 ${esc(s.id)} ${esc(s.name)}（${REASONS[s.why]}）`);
       for (const b of r.next.buys) acts.push(`買進 ${esc(b.id)} ${esc(b.name)}`);
-      if (!acts.length) acts.push(r.next.marketOk ? '強勢股：不用動作' : '強勢股：不用動作（加權指數在大盤濾網均線下，只賣不買）');
+      if (!acts.length) acts.push(p.mode === 'revmom' ? `月營收動能：不用動作${r.revmom?.nextDay ? `（下次換股約 ${fmtDate(r.revmom.nextDay)} 收盤排名）` : ''}` : r.next.marketOk ? '強勢股：不用動作' : '強勢股：不用動作（加權指數在大盤濾網均線下，只賣不買）');
     }
     if (r.etf && r.etf.mode !== 'cash') acts.push(r.etf.want && !r.etf.holding ? '0050：買進' : !r.etf.want && r.etf.holding ? '0050：賣出，換成現金' : r.etf.holding ? '0050：續抱' : '0050：保留現金');
     const whenText = { noon: '中午', open: '開盤', close: '收盤' };
@@ -404,8 +430,9 @@ function renderNow(r) {
   }
   if (r.next) {
     const hold = r.holdings;
-    boxes.push(`<div class="now-box"><h3>強勢股持股（${hold.length}／${p.pickMax} 檔）</h3>${hold.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>買進日</th><th>買價</th><th>收盤</th><th>報酬</th><th>停損價</th></tr></thead><tbody>${hold.map(h => `<tr><td class="l">${esc(h.id)} ${esc(h.name)}${h.selling ? ` <span class="tag">${REASONS[h.selling]}</span>` : ''}</td><td>${md(h.buyDate)}</td><td>${price(h.buyPx)}</td><td>${price(h.lastPx)}</td><td class="${cls(h.ret)}">${sp(h.ret)}</td><td>${price(h.stopPx)}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="margin:6px 0 0;font-size:12.5px">停損價：收盤跌破就賣（買價停損與均線取高者）。</p>` : '<p class="muted">目前沒有持股。</p>'}</div>`);
-    boxes.push(`<div class="now-box"><h3>符合買進條件的股票（依近 ${p.rankDays} 日漲幅）</h3>${r.ranking.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">#</th><th class="l">股票</th><th class="l">產業</th><th>收盤</th><th>${p.rankDays} 日漲幅</th></tr></thead><tbody>${r.ranking.slice(0, 10).map((x, i) => `<tr><td class="l">${i + 1}</td><td class="l">${esc(x.id)} ${esc(x.name)}${x.held ? ' <span class="tag">持有中</span>' : ''}</td><td class="l">${esc(x.sector || '—')}</td><td>${price(x.close)}</td><td class="${cls(x.ret)}">${sp(x.ret)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">今天沒有股票符合條件。</p>'}</div>`);
+    boxes.push(`<div class="now-box"><h3>強勢股持股（${hold.length}／${p.pickMax} 檔）</h3>${hold.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>買進日</th><th>買價</th><th>收盤</th><th>報酬</th><th>停損價</th></tr></thead><tbody>${hold.map(h => `<tr><td class="l">${esc(h.id)} ${esc(h.name)}${h.selling ? ` <span class="tag">${REASONS[h.selling]}</span>` : ''}</td><td>${md(h.buyDate)}</td><td>${price(h.buyPx)}</td><td>${price(h.lastPx)}</td><td class="${cls(h.ret)}">${sp(h.ret)}</td><td>${price(h.stopPx)}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="margin:6px 0 0;font-size:12.5px">停損價：收盤跌破就賣${p.mode === 'revmom' ? `（買價 −${p.stopPct}%）` : '（買價停損與均線取高者）'}。</p>` : '<p class="muted">目前沒有持股。</p>'}</div>`);
+    const rv = p.mode === 'revmom';
+    boxes.push(`<div class="now-box"><h3>${rv ? `今天收盤的月營收動能排名（換股日才照這份買賣）` : `符合買進條件的股票（依近 ${p.rankDays} 日漲幅）`}</h3>${r.ranking.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">#</th><th class="l">股票</th><th class="l">產業</th><th>收盤</th>${rv ? `<th>近 3 月營收比 12 月平均</th><th>近 ${p.revDays} 日平均每天</th>` : `<th>${p.rankDays} 日漲幅</th>`}</tr></thead><tbody>${r.ranking.slice(0, 10).map((x, i) => `<tr><td class="l">${i + 1}</td><td class="l">${esc(x.id)} ${esc(x.name)}${x.held ? ' <span class="tag">持有中</span>' : ''}</td><td class="l">${esc(x.sector || '—')}</td><td>${price(x.close)}</td>${rv ? `<td class="${cls(x.rev)}">${sp(x.rev)}</td>` : ''}<td class="${cls(x.ret)}">${sp(x.ret, rv ? 2 : 1)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">今天沒有股票符合條件。</p>'}</div>`);
   }
   if (r.etf && !r.latest) boxes.push(`<div class="now-box"><h3>0050 部分</h3><p>${r.etf.holding ? '持有 0050' : '現金'}</p></div>`);
   $('nowCard').hidden = !boxes.length;

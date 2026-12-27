@@ -15,7 +15,7 @@ export const DEFAULTS = Object.freeze({
   when: 'noon', etfWhen: 'open', feeDiscount: 1,
   gateMa: 60, gateCheck: 'week',
   rankBy: 'ret', // ret：近 rankDays 日漲幅；foreign20：外資近 20 日買超金額 ÷ 成交金額（要先 attachForeign，目前只有模擬下單用）
-  // mode：rotation＝強勢股輪動（每天補位）；revmom＝月營收動能（FinLab 公開規則：每月 revDay 日後第一個交易日換股，要先 attachRevenue，目前只有模擬下單用）
+  // mode：rotation＝強勢股輪動（每天補位）；revmom＝月營收動能（FinLab 公開規則：每月 revDay 日後第一個交易日換股，要先 attachRevenue；網站的 worker.js 會另外下載月營收）
   mode: 'rotation', revDays: 5, revDay: 11, revPool: 250,
 });
 
@@ -30,11 +30,16 @@ const INTEGER = ['poolMax', 'barsMin', 'fastMa', 'slowMa', 'rankDays', 'marketMa
 // 開始、結束日期與資金不屬於策略本身，套用預設方案時保留
 export const ACCOUNT_KEYS = ['start', 'end', 'capital'];
 
+// 月營收動能：和 App 自動選股（2026-12-27 起的預設）與模擬下單同一套規則
+const REVMOM = { mode: 'revmom', pickMax: 10, stopPct: 10 };
 export const PRESETS = Object.freeze([
-  { id: 'v31', name: '強勢股輪動 v3.1（現行規則）', params: {} },
+  { id: 'v31', name: '強勢股輪動 v3.1', params: {} },
   { id: 'gate', name: '大盤開關：0050＋季線', params: { weight: 0, etfMode: 'gate' } },
   { id: 'hold', name: '0050 抱住不動', params: { weight: 0, etfMode: 'hold' } },
-  { id: 'gate80', name: '大盤開關 80%＋強勢股 20%', params: { weight: 20, etfMode: 'gate' } },
+  { id: 'gate80rev', name: '大盤開關 80%＋月營收動能 20%（App 預設）', params: { weight: 20, etfMode: 'gate', ...REVMOM } },
+  { id: 'gate70rev', name: '大盤開關 70%＋月營收動能 30%', params: { weight: 30, etfMode: 'gate', ...REVMOM } },
+  { id: 'revmom', name: '月營收動能（單獨）', params: { ...REVMOM } },
+  { id: 'gate80', name: '大盤開關 80%＋強勢股 v3.1 20%', params: { weight: 20, etfMode: 'gate' } },
   { id: 'hold80', name: '0050 抱住 80%＋強勢股 20%', params: { weight: 20, etfMode: 'hold' } },
   { id: 'v30', name: '強勢股輪動 v3.0（不設停損）', params: { stopPct: 0 } },
 ]);
@@ -489,8 +494,23 @@ export function run(M, input) {
       }));
   }
   if (etf) out.etf = { mode: P.etfMode, switches: etf.switches, holding: etf.holding, want: etf.want, gateOk: !!gate[E] };
+  // 月營收動能：月營收資料的範圍（還在往回補時，之前的月份沒有名單、那部分放現金）與跳過的換股日
+  if (strong && P.mode === 'revmom') out.revmom = { first: M.revenue?.first || null, last: M.revenue?.last || null, skipped: strong.skipped.length, nextDay: nextRevDay(cal, E, P.revDay) };
   out.ms = Date.now() - started;
   return out;
+}
+
+// 下一個換股日（資料最後一天之後的推算日期，不含假日判斷）
+function nextRevDay(cal, E, D) {
+  const d = new Date(`${cal[E]}T00:00:00Z`);
+  for (let k = 1; k < 62; k++) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const s = d.toISOString().slice(0, 10), dow = d.getUTCDay();
+    if (dow === 0 || dow === 6 || Number(s.slice(8, 10)) < D) continue;
+    if (Number(cal[E].slice(8, 10)) >= D && s.slice(0, 7) === cal[E].slice(0, 7)) continue;
+    return s;
+  }
+  return null;
 }
 
 // 模擬下單紀錄（scripts/paper.mjs）用同一套選股、漲跌停與均線判斷

@@ -1,9 +1,21 @@
 // 在背景執行緒下載、解壓資料並跑回測，畫面不會卡住
-import { decode, run, WARMUP } from './engine.js';
+import { attachRevenue, decode, run, WARMUP } from './engine.js';
 
 let M = null, ready = null;
 
-async function load(url) {
+// 月營收（月營收動能用，約 0.5 MB）：失敗時不擋回測，只是月營收動能沒有名單
+async function loadRevenue(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const text = buf[0] === 0x1f && buf[1] === 0x8b ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(buf);
+    return JSON.parse(text);
+  } catch { return null; }
+}
+
+async function load(url, revUrl) {
+  const rev = revUrl ? loadRevenue(revUrl) : Promise.resolve(null);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`資料下載失敗（HTTP ${res.status}）`);
   const total = Number(res.headers.get('content-length')) || 0, reader = res.body.getReader(), parts = [];
@@ -23,12 +35,14 @@ async function load(url) {
     ? await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
     : new TextDecoder().decode(buf);
   M = decode(JSON.parse(text));
-  return { lastDate: M.cal.at(-1), minStart: M.cal[WARMUP], stocks: M.stocks.length, updated: M.updated };
+  const R = await rev;
+  if (R?.months?.length) attachRevenue(M, R);
+  return { lastDate: M.cal.at(-1), minStart: M.cal[WARMUP], stocks: M.stocks.length, updated: M.updated, revenue: M.revenue ? { first: M.revenue.first, last: M.revenue.last } : null };
 }
 
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') {
-    ready = load(data.url);
+    ready = load(data.url, data.revUrl);
     try { postMessage({ type: 'ready', info: await ready }); }
     catch (e) { postMessage({ type: 'error', message: e.message }); }
   } else if (data.type === 'run') {

@@ -1,0 +1,6 @@
+{
+ "label": "大盤開關 80%＋月營收動能 20%",
+ "etfCapital": 800000,
+ "strongCapital": 200000,
+ "strategy": { "mode": "revmom", "pickMax": 10, "stopPct": 10 }
+}

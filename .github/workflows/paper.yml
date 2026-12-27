@@ -9,7 +9,7 @@ on:
     - cron: '0 13 * * 1-5'      # 台北 21:00 補跑：資料晚到，或傍晚那次在等持股的當天資料
   push:
     branches: [main]
-    paths: ['scripts/paper.mjs', 'scripts/foreign.mjs', 'scripts/revenue.mjs', 'site/engine.js', '.github/workflows/paper.yml', 'paper/config.json', 'paper-foreign/config.json', 'paper-revmom/config.json']
+    paths: ['scripts/paper.mjs', 'scripts/foreign.mjs', 'scripts/revenue.mjs', 'site/engine.js', '.github/workflows/paper.yml', 'paper/config.json', 'paper-foreign/config.json', 'paper-revmom/config.json', 'paper-mix82/config.json', 'paper-mix73/config.json']
   workflow_dispatch:
 
 permissions:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +47,20 @@ jobs:
         if: always()
         env:
           PAPER_DIR: paper-revmom
+        run: node scripts/paper.mjs
+
+      # App 自動選股的建議比例：大盤開關（0050）80%／70%＋月營收動能 20%／30%，整個帳戶並排觀察（紀錄在 paper-mix82/、paper-mix73/）。
+      # 兩部分各自運作，不會每年調回原比例（回測的比例試算有每年調回）
+      - name: 大盤開關 80%＋月營收動能 20%：結算與排單
+        if: always()
+        env:
+          PAPER_DIR: paper-mix82
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 70%＋月營收動能 30%：結算與排單
+        if: always()
+        env:
+          PAPER_DIR: paper-mix73
         run: node scripts/paper.mjs
 
       # 改程式時多跑一次檢查：把最近 250 個交易日（約一年）當成每天各跑一次，和回測比對；結果在這次執行的註記，不寫進 paper/。
@@ -81,19 +95,29 @@ jobs:
           cp paper-revmom/config.json paper-revmom/holidays.json "$PAPER_DIR/"
           node scripts/paper.mjs
 
-      # 失敗時也存檔：paper/run.json、paper-foreign/run.json、paper-revmom/run.json 會寫下錯誤原因
+      - name: 檢查：大盤開關 80%＋月營收動能 20% 重播
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
+        env:
+          PAPER_DIR: ${{ runner.temp }}/replay-mix82
+          PAPER_REPLAY_DAYS: '250'
+        run: |
+          mkdir -p "$PAPER_DIR"
+          cp paper-mix82/config.json paper-mix82/holidays.json "$PAPER_DIR/"
+          node scripts/paper.mjs
+
+      # 失敗時也存檔：各帳戶資料夾的 run.json 會寫下錯誤原因
       - name: 存進 GitHub（每天的單在成交前就有時間記錄，事後改不了）
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add paper paper-foreign paper-revmom
+          git add paper paper-foreign paper-revmom paper-mix82 paper-mix73
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "模擬下單紀錄 $(TZ=Asia/Taipei date '+%F %H:%M')"
           for i in 1 2 3; do
             if ! git pull --rebase origin main; then
               git rebase --abort
-              echo "::error::paper/、paper-foreign/ 或 paper-revmom/ 在這次執行期間被改過，這次的紀錄不覆蓋、沒有存；下一次執行會從已存的紀錄接著算"
+              echo "::error::模擬帳戶的資料夾在這次執行期間被改過，這次的紀錄不覆蓋、沒有存；下一次執行會從已存的紀錄接著算"
               exit 1
             fi
             git push && exit 0

@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { decode, run, PRESETS } from '../site/engine.js';
+import { attachRevenue, decode, run, PRESETS } from '../site/engine.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(ROOT, 'site', 'data', 'market.json.gz'))));
 const t0 = Date.now(), M = decode(raw);
 console.log(`[驗證] 解碼 ${M.stocks.length} 檔、${M.N} 天，${Date.now() - t0} ms`);
+// 月營收動能的方案要有月營收；還在往回補時只列出結果，不當成驗證失敗
+const revFile = path.join(ROOT, 'site', 'data', 'revenue.json.gz');
+if (fs.existsSync(revFile)) attachRevenue(M, JSON.parse(zlib.gunzipSync(fs.readFileSync(revFile))));
 
 // 文件：docs/features/strong-rotation.md、market-gate.md（2019-03-04 → 2026-12-24）
 const START = '2019-03-04', END = '2026-12-24';
@@ -41,6 +44,18 @@ for (const p of PRESETS) {
     if (Math.abs(t.winRate - DOC_V31.winRate) > 0.05) problems.push(`v3.1 勝率 ${pc(t.winRate)}，文件 ${pc(DOC_V31.winRate)}`);
   }
 }
+
+// 月營收動能：研究報告（強勢股每季穩定度測試／附錄／大盤開關加月營收動能比例.md）的數字；資料來源不同，只列出對照，不判定
+const REV_DOCS = { gate80rev: [6.56, 0.22], gate70rev: [7.78, 0.24], revmom: [20.84, 0.44] };
+const revFull = M.revenue && M.revenue.first <= '2018-03';
+lines.push('', `### 月營收動能（月營收 ${M.revenue ? `${M.revenue.first} → ${M.revenue.last}` : '沒有載入'}${revFull ? '' : '，還沒補到 2018-03，結果偏低'}）`, '', '| 方案 | 1 元變成 | 研究 | 最大跌幅 | 研究 | 交易筆數 | 勝率 | 跳過的換股日 |', '|---|---|---|---|---|---|---|---|');
+const notes = [];
+for (const p of PRESETS.filter(x => REV_DOCS[x.id])) {
+  const r = at(p.params), s = r.stats, t = r.tradeStats, [dm, dd] = REV_DOCS[p.id];
+  lines.push(`| ${p.name} | ${f2(s.mult)} | ${dm} | ${pc(s.mdd)} | ${pc(dd)} | ${t?.count ?? '—'} | ${pc(t?.winRate)} | ${r.revmom?.skipped ?? '—'} |`);
+  notes.push(`${p.id} ${f2(s.mult)}倍/${pc(s.mdd)}（研究 ${dm}/${pc(dd)}，${t?.count ?? 0} 筆）`);
+}
+console.log(`::notice title=月營收動能方案（${START} → ${END}，月營收 ${M.revenue?.first ?? '無'} 起）::${notes.join('；')}`);
 
 lines.push('', '### 強勢股 v3.1 只改一個條件', '', '| 改動 | 1 元變成 | 文件 | 最大跌幅 | 交易筆數 |', '|---|---|---|---|---|');
 const pairs = [];

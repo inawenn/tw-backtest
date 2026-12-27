@@ -5,6 +5,7 @@
 // 用法：node scripts/paper.mjs（帳戶金額在 paper/config.json；紀錄寫在 paper/）
 //       PAPER_DIR=paper-foreign node scripts/paper.mjs ——外資排名版（同樣的候選改依外資近 20 日買超比例排名，只有強勢股部分，和 v3.1 並排觀察）
 //       PAPER_DIR=paper-revmom node scripts/paper.mjs ——月營收動能版（FinLab 公開規則，每月 11 日後第一個交易日換股，只有強勢股部分，並排觀察）
+//       PAPER_DIR=paper-mix82／paper-mix73 node scripts/paper.mjs ——大盤開關 80%／70%＋月營收動能 20%／30%（App 自動選股的建議比例）
 // 檢查：PAPER_REPLAY_DAYS=60 PAPER_DIR=暫存資料夾 node scripts/paper.mjs ——把最近 60 個交易日當成每天跑一次重播，結果和回測比對（不寫進 paper/）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -528,6 +529,8 @@ function init(ctx, config) {
   const state = {
     version: 1, note: '模擬帳戶，不會送出真實委託', config: { etfCapital, strongCapital, ...(Object.keys(STRATEGY).length ? { strategy: STRATEGY } : {}) }, rules: { strong: LABEL, etf: '大盤開關（0050＋60 日季線，每週看一次）' },
     createdAt: ctx.runAt, initDate: date, startDate: REVMOM && !isRevDay(M.cal, t, P.revDay) ? nextTradingDay(nextRevDay(date, ctx.closed), ctx.closed) : nextTradingDay(date, ctx.closed), lastDate: date,
+    // 0050 部分照上一次每週判斷，下一個交易日開盤就動手；月營收動能的個股部分要等換股日，所以兩者的起點分開記
+    ...(etfCapital > 0 ? { etfStart: nextTradingDay(date, ctx.closed) } : {}),
     etf: { cash: etfCapital, shares: 0, want: false, decidedWeek: null, gate: null, buyDate: null, buyPx: null, cost: 0, divs: 0 },
     strong: { cash: strongCapital, positions: [] },
     orders: [], events: [], daily: [{ date, etf: etfCapital, strong: strongCapital, total: etfCapital + strongCapital, etfCash: etfCapital, strongCash: strongCapital, held: 0 }], runs: [],
@@ -537,7 +540,7 @@ function init(ctx, config) {
   if (!isWeekEnd(ctx, t)) { k = t - 1; while (k > 0 && !M.weekEnd[k]) k--; }
   decideGate(ctx, state, k, t, '開始記錄：');
   if (REVMOM) planRevMom(ctx, state, t); else planStrongBuys(ctx, state, t);
-  if (REVMOM && !isRevDay(M.cal, t, P.revDay)) ctx.notes.push(`開始記錄：月營收動能每月換一次股，下一個換股日是 ${nextRevDay(date, ctx.closed)}（收盤排單），${state.startDate} 中午第一次成交，在那之前先放現金`);
+  if (REVMOM && !isRevDay(M.cal, t, P.revDay)) ctx.notes.push(`開始記錄：月營收動能每月換一次股，下一個換股日是 ${nextRevDay(date, ctx.closed)}（收盤排單），${state.startDate} 中午第一次成交，在那之前先放現金${etfCapital > 0 ? `；0050 部分 ${state.etfStart} 開盤照大盤開關動手` : ''}`);
   else ctx.notes.push(`開始記錄：用 ${date} 收盤排出 ${state.startDate} 的第一批模擬單`);
   return state;
 }
@@ -572,10 +575,11 @@ async function processDays(ctx, state) {
 /* ---------- 和回測比 ---------- */
 function attachBacktest(ctx, state) {
   const { M } = ctx, cfg = state.config, last = state.lastDate;
-  if (!ctx.dateIdx.has(state.startDate) || last < state.startDate) { state.backtest = null; return; }
+  const etfStart = state.etfStart || state.startDate, first = cfg.etfCapital > 0 && etfStart < state.startDate ? etfStart : state.startDate;
+  if (!ctx.dateIdx.has(first) || last < first) { state.backtest = null; return; }
   // 強勢股從開始記錄那天收盤算起（隔天中午第一次買）；0050 從第一個成交日算起（開盤依上一次每週判斷買進），和模擬帳戶同一個起點
   const rs = cfg.strongCapital > 0 ? run(M, { ...STRATEGY, start: state.initDate, end: last, capital: cfg.strongCapital, weight: 100 }) : null;
-  const re = cfg.etfCapital > 0 ? run(M, { start: state.startDate, end: last, capital: cfg.etfCapital, weight: 0, etfMode: 'gate' }) : null;
+  const re = cfg.etfCapital > 0 ? run(M, { start: etfStart, end: last, capital: cfg.etfCapital, weight: 0, etfMode: 'gate' }) : null;
   const navAt = (r, d) => { if (!r) return 0; if (d < r.dates[0]) return 1; const k = r.dates.indexOf(d); return k >= 0 ? r.nav[k] : null; };
   const daily = state.daily.map(row => {
     const s = navAt(rs, row.date), e = navAt(re, row.date);

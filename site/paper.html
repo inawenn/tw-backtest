@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>模擬下單紀錄</title>
-<meta name="description" content="強勢股輪動 v3.1 與大盤開關的模擬帳戶：每天記下程式會下的單、中午實際價格，並和回測比較。不會真的下單。">
+<meta name="description" content="強勢股輪動 v3.1、月營收動能與大盤開關的模擬帳戶：每天記下程式會下的單、中午實際價格，並和回測比較。不會真的下單。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23257de0'/%3E%3Cpath d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -38,12 +38,19 @@
     <a id="tab-main" href="paper.html">v3.1：0050 大盤開關＋強勢股</a>
     <a id="tab-foreign" href="paper.html?a=foreign">外資排名版（只有強勢股）</a>
     <a id="tab-revmom" href="paper.html?a=revmom">月營收動能版（只有強勢股）</a>
+    <a id="tab-mix82" href="paper.html?a=mix82">大盤開關 80%＋月營收動能 20%</a>
+    <a id="tab-mix73" href="paper.html?a=mix73">大盤開關 70%＋月營收動能 30%</a>
   </nav>
   <div id="status" class="status busy">讀取紀錄中…</div>
   <div id="out" hidden>
     <p id="headline" class="summary"></p>
     <div id="kpis" class="kpis"></div>
 
+    <div class="card" id="totalCard" hidden>
+      <div class="card-head"><h2>整個帳戶並排（0050 大盤開關＋個股）</h2></div>
+      <div class="table-wrap"><table id="totals" class="tbl"></table></div>
+      <p id="totalNote" class="empty"></p>
+    </div>
     <div class="card" id="compareCard" hidden>
       <div class="card-head"><h2>強勢股三個版本並排</h2></div>
       <div class="table-wrap"><table id="compare" class="tbl"></table></div>
@@ -90,6 +97,7 @@
       <p><b>沒有算到的</b>：最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資或配股。</p>
       <p id="rulesMain">規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
       <p id="rulesRevmom" hidden>月營收動能版：FinLab 公開的規則。每月 11 日以後的第一個交易日收盤（上個月營收公告期限是 10 日），從當天成交值前 250 名、股價 10 元以上的股票裡，挑「近 3 個月平均營收高於近 12 個月平均、收盤站上 20／60／120 日線」的，依近 5 日平均漲幅取前 10 名；隔天中午賣掉不在名單裡的、買進名單裡還沒持有的。每天收盤跌到買價 −10% 就隔天中午賣，空出來的錢等下個月換股；不看大盤。只有強勢股部分、起始 20 萬。2019～2026 回測 20.8 倍、最大跌幅 44%（0050 一直抱著 5.76 倍、34%），但優勢靠「11 日一過就換股」，晚 3～4 天就少掉大半，近 3 年也變小；一個月只換一次，要看好幾個月才看得出差別。研究工具，不構成投資建議。</p>
+      <p id="rulesMix" hidden>大盤開關＋月營收動能：App 自動選股（2026-12-27 起的預設）建議的分法。0050 部分照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手），個股部分照下面的月營收動能規則，兩部分各自運作、不會互相挪錢；回測的比例試算有每年調回原比例，所以長期下來兩者的比例會和回測慢慢不同。2019/03～2026/12 回測（每年調回）：80%／20% 是 1 元變成 6.56 元、最大跌幅 22%，70%／30% 是 7.78 元、24%；0050 一直抱著 5.76 元、34%。</p>
       <p id="rulesForeign" hidden>外資排名版：候選股、停損、60 日線、5 檔、中午成交和大盤季線開關都和 v3.1 一樣，只把「近 60 日漲幅排名」換成「外資近 20 日買超金額 ÷ 同期成交金額」排名（外資不含外資自營商，資料來自證交所與櫃買中心，每天盤後公布）。只有強勢股部分、起始 20 萬，和 v3.1 的強勢股部分一樣大，方便並排比較。2019～2026 回測 8.30 倍、最大跌幅 39%（v3.1 是 2.94 倍、64%），但最大的一筆賺錢來自 2020～21 年的長榮，2019、2020 兩年表現差；這裡是觀察用，看實際每天的單和回測差多少，不代表以後會贏。研究工具，不構成投資建議。</p>
     </div>
   </div>
@@ -99,14 +107,15 @@
 (() => {
   const host = location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] : 'inawenn';
   const repo = location.hostname.endsWith('github.io') ? (location.pathname.split('/')[1] || 'tw-backtest') : 'tw-backtest';
-  const DIRS = { main: 'paper', foreign: 'paper-foreign', revmom: 'paper-revmom' };
-  const NAMES = { main: 'v3.1', foreign: '外資排名版', revmom: '月營收動能版' };
+  const DIRS = { main: 'paper', foreign: 'paper-foreign', revmom: 'paper-revmom', mix82: 'paper-mix82', mix73: 'paper-mix73' };
+  const NAMES = { main: 'v3.1', foreign: '外資排名版', revmom: '月營收動能版', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%' };
+  const MIX = ['mix82', 'mix73'], STRONG3 = ['main', 'foreign', 'revmom'], TOTAL3 = ['main', 'mix82', 'mix73'];
   const ACCT = DIRS[new URLSearchParams(location.search).get('a')] ? new URLSearchParams(location.search).get('a') : 'main';
   const rawOf = a => `https://raw.githubusercontent.com/${host}/${repo}/main/${DIRS[a]}/`;
   const RAW = rawOf(ACCT);
   const $ = id => document.getElementById(id);
   $(`tab-${ACCT}`).classList.add('on');
-  if (ACCT !== 'main') { document.title = `模擬下單紀錄：${NAMES[ACCT]}`; $('rulesMain').hidden = true; $(ACCT === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false; }
+  if (ACCT !== 'main') { document.title = `模擬下單紀錄：${NAMES[ACCT]}`; $('rulesMain').hidden = true; $(ACCT === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false; if (MIX.includes(ACCT)) $('rulesMix').hidden = false; }
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n0 = v => (v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(v).toLocaleString('en-US'));
   const px = v => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
@@ -130,7 +139,7 @@
       let why = '還沒有紀錄：第一次執行完成後才會出現。';
       if (ACCT !== 'main') {
         const run = await fetch(`${RAW}run.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
-        why = `${NAMES[ACCT]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : ACCT === 'foreign' ? '等回測網站把外資資料補齊後，會自動開始。' : '等回測網站把月營收資料補齊後，會自動開始。'}`;
+        why = `${NAMES[ACCT]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : ACCT === 'foreign' ? '等回測網站把外資資料補齊後，會自動開始。' : MIX.includes(ACCT) ? '第一次執行完成後才會出現。' : '等回測網站把月營收資料補齊後，會自動開始。'}`;
       }
       throw new Error(why);
     }
@@ -139,7 +148,8 @@
 
   // 各版本的強勢股部分並排：各自從開始記錄算，另外用最晚開始的那天當共同起點
   function compare(all) {
-    const list = Object.entries(all).filter(([, S]) => S);
+    totals(all);
+    const list = Object.entries(all).filter(([a, S]) => S && STRONG3.includes(a));
     if (list.length < 2) return;
     const strongAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.strong; } return v; };
     const common = list.map(([, S]) => S.initDate).sort().at(-1);
@@ -155,6 +165,22 @@
     $('compareCard').hidden = false;
   }
 
+  // 整個帳戶（0050＋個股）並排：v3.1 帳戶與兩個月營收動能比例，各自從開始記錄算，另外用最晚開始的那天當共同起點
+  function totals(all) {
+    const list = TOTAL3.map(a => [a, all[a]]).filter(([, S]) => S);
+    if (list.length < 2) return;
+    const totalAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.total; } return v; };
+    const common = list.map(([, S]) => S.initDate).sort().at(-1);
+    const LABEL = { main: '大盤開關 80%＋強勢股 v3.1 20%', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%' };
+    const row = (a, S) => {
+      const s = S.summary, c = s.start.total, p = s.paper.total, b = s.backtest?.total ?? null, c0 = totalAt(S, common);
+      return `<tr><td class="l">${a === ACCT ? `<b>${LABEL[a]}</b>` : `<a href="paper.html${a === 'main' ? '' : `?a=${a}`}">${LABEL[a]}</a>`}</td><td>${n0(c)}</td><td>${n0(p)}</td><td class="${cls(p - c)}">${sp((p / c - 1) * 100)}</td>
+        <td class="${b == null ? '' : cls(b - c)}">${b == null ? '—' : sp((b / c - 1) * 100)}</td><td class="${c0 ? cls(p - c0) : ''}">${c0 ? sp((p / c0 - 1) * 100) : '—'}</td><td>${s.etf.want ? '持有 0050' : '現金'}</td><td>${s.holdings.length}</td></tr>`;
+    };
+    table($('totals'), [['', 'l'], ['起始'], ['現在'], ['報酬'], ['回測同期'], [`從 ${md(common)} 收盤起`], ['0050 部分'], ['個股檔數']], list.map(([a, S]) => row(a, S)));
+    $('totalNote').textContent = '三個帳戶的 0050 部分規則相同，差別只在個股部分用哪套規則、放幾成。月營收動能每月 11 日以後才換股，剛開始的幾週個股部分是現金。筆數少的時候差多少都不代表什麼。';
+    $('totalCard').hidden = false;
+  }
   function render(S) {
     const s = S.summary, start = s.start.total, pend = S.orders.filter(o => o.status === 'pending');
     $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/${DIRS[ACCT]}/orders.csv`;
@@ -165,7 +191,7 @@
       parts.push(`<b>${md(s.nextDay)}：${[sells && `賣 ${sells} 檔`, buys && `買 ${buys} 檔`].filter(Boolean).join('、')}</b>`);
     } else parts.push(`<b>${md(s.nextDay)}：沒有模擬單，不用動作</b>`);
     parts.push(`紀錄到 ${md(s.asOf)} 收盤（${tpe(S.updated)} 更新）`);
-    if (S.lastDate < S.startDate || S.daily.length < 2) parts.push(`${md(S.startDate)} 開始第一筆模擬成交`);
+    if (S.lastDate < S.startDate || S.daily.length < 2) parts.push(S.etfStart && S.etfStart < S.startDate ? `0050 部分 ${md(S.etfStart)} 開盤開始，個股部分 ${md(S.startDate)} 第一次換股` : `${md(S.startDate)} 開始第一筆模擬成交`);
     $('headline').innerHTML = parts.join('　·　');
     if (age > 80) $('headline').classList.add('warn'), $('headline').insertAdjacentHTML('beforeend', '<br>已經超過 3 天沒有更新，可能是 GitHub 的排程沒有跑。');
 
@@ -208,7 +234,7 @@
     const potRow = (name, a, p, b) => `<tr><td class="l">${name}</td><td>${n0(a)}</td><td>${n0(p)}</td><td class="${cls(p - a)}">${sp((p / a - 1) * 100)}</td><td>${b == null ? '—' : n0(b)}</td><td class="${b == null ? '' : cls(b - a)}">${b == null ? '—' : sp((b / a - 1) * 100)}</td><td class="${b == null ? '' : cls(p - b)}">${b == null ? '—' : `${p - b > 0 ? '+' : ''}${n0(p - b)}`}</td></tr>`;
     table($('pots'), [['', 'l'], ['起始'], ['模擬帳戶'], ['報酬'], ['回測'], ['回測報酬'], ['差距']], [
       s.start.etf ? potRow('0050 大盤開關', s.start.etf, s.paper.etf, bt?.etf) : '',
-      s.start.strong ? potRow('強勢股輪動', s.start.strong, s.paper.strong, bt?.strong) : '',
+      s.start.strong ? potRow(S.config.strategy?.mode === 'revmom' ? '月營收動能' : S.config.strategy?.rankBy === 'foreign20' ? '外資排名版' : '強勢股輪動', s.start.strong, s.paper.strong, bt?.strong) : '',
       potRow('合計', start, s.paper.total, bt?.total),
     ]);
 
