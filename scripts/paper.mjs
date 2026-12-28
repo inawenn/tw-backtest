@@ -512,6 +512,12 @@ function dailyRow(ctx, state, t) {
   const etf = money(etfValue(ctx, state, t)), strong = money(strongValue(ctx, state, t));
   return { date: ctx.M.cal[t], etf, strong, total: etf + strong, etfCash: money(state.etf.cash), strongCash: money(state.strong.cash), held: state.strong.positions.length + (state.etf.shares > 0 ? 1 : 0) };
 }
+// 每天的 0050 含息價（Yahoo 還原收盤價），給網頁算「比 0050 多賺多少」。還原價每次除息都會整段改寫，
+// 所以每次執行都用這次的資料把所有日子重填一次，前後才是同一個基準。只是參考欄位，不影響下單。
+function stampBench(ctx, state) {
+  const ix = new Map(ctx.M.cal.map((d, t) => [d, t]));
+  for (const r of state.daily) { const t = ix.get(r.date), v = t == null ? null : ctx.M.etf.adj[t]; if (v > 0) r.e50 = Math.round(v * 1e6) / 1e6; else delete r.e50; }
+}
 function needsWait(ctx, state, t) {
   const { M, now } = ctx, date = M.cal[t];
   if (now.date !== date || now.hm >= WAIT_UNTIL) return null;
@@ -696,6 +702,7 @@ async function main() {
   else processed = await processDays(ctx, state);
   attachBacktest(ctx, state);
   summarize(ctx, state);
+  stampBench(ctx, state);
   state.updated = ctx.runAt;
   state.runs.push({ at: ctx.runAt, event: EVENT, dataDate: meta.lastDate, processed, notes: ctx.notes });
   state.runs = state.runs.slice(-RUNS_KEEP);
@@ -753,6 +760,7 @@ async function replay(days) {
   }
   attachBacktest(ctx, state);
   summarize(ctx, state);
+  stampBench(ctx, state);
   state.updated = ctx.runAt;
   writeJson('state.json', state);
   writeText('orders.csv', ordersCsv(state));

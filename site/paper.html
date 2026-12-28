@@ -56,6 +56,13 @@
       <div class="table-wrap"><table id="compare" class="tbl"></table></div>
       <p id="compareNote" class="empty"></p>
     </div>
+    <div class="card" id="healthCard" hidden>
+      <div class="card-head"><h2>月營收動能健康檢查</h2></div>
+      <p id="healthLine" class="empty"></p>
+      <div id="healthKpis" class="kpis"></div>
+      <div class="table-wrap"><table id="health" class="tbl"></table></div>
+      <p id="healthNote" class="empty"></p>
+    </div>
 
     <div class="card">
       <div class="card-head"><h2 id="nextTitle">下一個交易日的模擬單</h2></div>
@@ -181,6 +188,67 @@
     $('totalNote').textContent = '三個帳戶的 0050 部分規則相同，差別只在個股部分用哪套規則、放幾成。月營收動能每月 11 日以後才換股，剛開始的幾週個股部分是現金。筆數少的時候差多少都不代表什麼。';
     $('totalCard').hidden = false;
   }
+  // 月營收動能健康檢查（月營收動能版與兩個比例帳戶的個股部分）：每次換股到下次換股比 0050 多賺多少、換股日漲停買不到幾檔、離停用門檻多遠。
+  // 期間＝換股成交日前一個交易日收盤 → 下一次換股成交日前一個交易日收盤（最後一段到最新收盤，算進行中）；0050 用每天紀錄的含息價（e50）。
+  // 回測參考（2019/03～2026/12、成交值前 250 名、11 日後換股、換股隔天中午到下次換股隔天中午、不含停損）：
+  // 平均每次比 0050 多 3.6%、標準差 9.8%、67% 的月份贏；最近 12 次平均輸 0050 的時候占 5%，最近 24 次平均輸 0050 從沒發生過。
+  const REF = { mean: 3.6, sd: 9.8, win: 67, warnN: 12, stopN: 24, warnPct: 5 };
+  function health(S) {
+    if (S.config.strategy?.mode !== 'revmom') return;
+    const D = S.daily, last = D.at(-1), groups = new Map();
+    for (const o of S.orders) { if (o.pot !== 'strong' || o.side !== 'buy') continue; const k = o.signalDate || o.execDate; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
+    const rebs = [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([sig, os]) => ({
+      sig, exec: os.map(o => o.fillDate || o.execDate).sort()[0], n: os.length,
+      filled: os.filter(o => o.status === 'filled').length,
+      limit: os.filter(o => o.status === 'unfilled' && /漲停/.test(o.note || '')).length,
+      pending: os.some(o => o.status === 'pending'),
+    }));
+    const baseIx = d => { let k = -1; for (let i = 0; i < D.length && D[i].date < d; i++) k = i; return k; };
+    const ret = (a, b, key) => (D[a]?.[key] > 0 && D[b]?.[key] > 0 ? D[b][key] / D[a][key] - 1 : null);
+    const done = rebs.filter(r => !r.pending && r.exec <= last.date && baseIx(r.exec) >= 0);
+    const per = done.map((r, k) => {
+      const a = baseIx(r.exec), nx = done[k + 1], b = nx ? baseIx(nx.exec) : D.length - 1, s = ret(a, b, 'strong'), e = ret(a, b, 'e50');
+      return { ...r, a, b, s, e, x: s != null && e != null ? s - e : null, open: !nx };
+    });
+    const closed = per.filter(p => !p.open && p.x != null), avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+    const recent = n => (closed.length >= n ? avg(closed.slice(-n).map(p => p.x)) : null);
+    const m12 = recent(REF.warnN), m24 = recent(REF.stopN), mAll = avg(closed.map(p => p.x));
+    const lim = per.reduce((x, p) => x + p.limit, 0), tot = per.reduce((x, p) => x + p.n, 0);
+    const first = per[0], s0 = first ? ret(first.a, D.length - 1, 'strong') : null, e0 = first ? ret(first.a, D.length - 1, 'e50') : null;
+    const noBench = per.some(p => p.e == null);
+
+    // 一句話的狀態
+    let line;
+    if (!per.length) line = `還沒換過股：第一次換股 ${md(S.startDate)} 中午成交，之後每換一次股就在這裡記一筆，和 0050 比。`;
+    else if (m24 != null && m24 < 0) line = `<b>已達停用門檻</b>：最近 ${REF.stopN} 次換股平均每次輸 0050 ${sp(-m24 * 100, 1).replace('+', '')}。回測裡這種情況從沒發生過，照事先講好的規則，這部分的錢應該回到 0050。`;
+    else if (m12 != null && m12 < 0) line = `<b>注意</b>：最近 ${REF.warnN} 次換股平均每次輸 0050 ${sp(-m12 * 100, 1).replace('+', '')}。回測裡只有 ${REF.warnPct}% 的時候會這樣，還沒到停用門檻（最近 ${REF.stopN} 次平均輸 0050），繼續觀察。`;
+    else if (closed.length < REF.warnN) line = `已完成 ${closed.length} 次換股${per.at(-1)?.open ? '（另有 1 次進行中）' : ''}。次數太少，看不出好壞：${REF.warnN} 次以後才看「注意」、${REF.stopN} 次以後才看「停用」。`;
+    else line = `正常：最近 ${REF.warnN} 次換股平均每次比 0050 多 ${sp(m12 * 100, 1)}${m24 != null ? `，最近 ${REF.stopN} 次 ${sp(m24 * 100, 1)}` : ''}。`;
+    $('healthLine').innerHTML = line;
+    if (/停用門檻<\/b>|注意<\/b>/.test(line)) $('healthLine').classList.add('summary', 'warn');
+
+    $('healthKpis').innerHTML = !per.length ? '' : [
+      ['開始以來比 0050', s0 != null && e0 != null ? `<span class="${cls(s0 - e0)}">${sp((s0 - e0) * 100, 1)}</span>` : '—', s0 != null ? `月營收動能 ${sp(s0 * 100, 1)}，0050 ${e0 != null ? sp(e0 * 100, 1) : '—'}（${md(D[first.a].date)} 收盤起）` : ''],
+      ['平均每次換股比 0050', mAll != null ? `<span class="${cls(mAll)}">${sp(mAll * 100, 1)}</span>` : '—', `已完成 ${closed.length} 次；回測平均 +${REF.mean}%（每次起伏約 ±${REF.sd}%）`],
+      ['換股日漲停買不到', `${lim}／${tot} 檔`, tot ? `${sp(lim / tot * 100, 0).replace('+', '')}；回測只把整天鎖漲停算買不到` : ''],
+      ['停用門檻', closed.length < REF.stopN ? `還要 ${REF.stopN - closed.length} 次` : `<span class="${cls(m24)}">${sp(m24 * 100, 1)}</span>`, `最近 ${REF.stopN} 次換股平均輸 0050 就停用${closed.length >= REF.stopN ? '（目前這個數字小於 0 就是到了）' : '；回測裡從沒發生過'}`],
+    ].map(([k, v, t]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${t}</div></div>`).join('');
+
+    const pend = rebs.filter(r => r.pending).map(r => `<tr><td class="l">${md(r.exec)}</td><td>${r.n}</td><td colspan="6" class="l">待成交（${md(r.sig)} 收盤排的單）</td></tr>`);
+    const rows = per.slice().reverse().map(p => `<tr><td class="l">${md(p.exec)}</td><td>${p.n}</td><td>${p.filled}</td><td>${p.limit ? `<b>${p.limit}</b>` : 0}</td>
+      <td class="l">${md(D[p.a].date)} → ${md(D[p.b].date)}${p.open ? '<span class="tag">進行中</span>' : ''}</td>
+      <td class="${cls(p.s)}">${p.s != null ? sp(p.s * 100, 1) : '—'}</td><td class="${cls(p.e)}">${p.e != null ? sp(p.e * 100, 1) : '—'}</td><td class="${cls(p.x)}">${p.x != null ? sp(p.x * 100, 1) : '—'}</td></tr>`);
+    const all = [...pend, ...rows];
+    if (all.length) table($('health'), [['換股成交日', 'l'], ['要買'], ['買到'], ['漲停買不到'], ['期間（收盤到收盤）', 'l'], ['月營收動能'], ['0050'], ['差']], all);
+    else $('health').innerHTML = '';
+
+    $('healthNote').innerHTML = `怎麼看：每一列是一次換股，從換股前一天收盤算到下一次換股前一天收盤，月營收動能${MIX.includes(ACCT) ? '只算帳戶裡的個股部分' : '算整個帳戶'}，0050 含股利。`
+      + `回測（2019/03～2026/12、成交值前 250 名）平均每次比 0050 多 ${REF.mean}%，但起伏很大，三分之一的月份是輸的，一兩次輸不代表什麼。`
+      + `所以事先講好：<b>最近 ${REF.warnN} 次平均輸 0050 → 注意</b>（回測裡 ${REF.warnPct}% 的時候會這樣）；<b>最近 ${REF.stopN} 次平均輸 0050 → 停用</b>，錢回到 0050（回測裡從沒發生過）。`
+      + `模擬帳戶有停損、漲停買不到時會放現金，所以通常會比回測低一點。`
+      + (noBench ? ' 0050 對照價從下一次更新開始記錄，之前的列先空白。' : '');
+    $('healthCard').hidden = false;
+  }
   function render(S) {
     const s = S.summary, start = s.start.total, pend = S.orders.filter(o => o.status === 'pending');
     $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/${DIRS[ACCT]}/orders.csv`;
@@ -289,7 +357,7 @@
   }
 
   load().then(async S => {
-    render(S); $('status').hidden = true; $('out').hidden = false;
+    render(S); health(S); $('status').hidden = true; $('out').hidden = false;
     const all = { [ACCT]: S };
     await Promise.all(Object.keys(DIRS).filter(a => a !== ACCT).map(async a => { all[a] = await getState(a).catch(() => null); }));
     compare(Object.fromEntries(Object.keys(DIRS).map(a => [a, all[a]])));
