@@ -17,7 +17,7 @@
  "createdAt": "2026-12-27T14:25:23.840Z",
  "initDate": "2026-12-24",
  "startDate": "2027-01-12",
- "lastDate": "2026-12-24",
+ "lastDate": "2026-12-28",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -43,6 +43,15 @@
  "daily": [
   {
    "date": "2026-12-24",
+   "etf": 0,
+   "strong": 200000,
+   "total": 200000,
+   "etfCash": 0,
+   "strongCash": 200000,
+   "held": 0
+  },
+  {
+   "date": "2026-12-28",
    "etf": 0,
    "strong": 200000,
    "total": 200000,
@@ -87,13 +96,22 @@
    "notes": [
     "資料到 2026-12-24，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-28T09:59:59.992Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-28",
+   "processed": [
+    "2026-12-28"
+   ],
+   "notes": []
   }
  ],
  "backtest": null,
  "summary": {
-  "asOf": "2026-12-24",
-  "dataDate": "2026-12-24",
-  "nextDay": "2026-12-28",
+  "asOf": "2026-12-28",
+  "dataDate": "2026-12-28",
+  "nextDay": "2026-12-29",
   "start": {
    "etf": 0,
    "strong": 200000,
@@ -133,5 +151,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-27T15:50:35.350Z"
+ "updated": "2026-12-28T09:59:59.992Z"
 }
