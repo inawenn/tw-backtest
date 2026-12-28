@@ -196,15 +196,18 @@
   function health(S) {
     if (S.config.strategy?.mode !== 'revmom') return;
     const D = S.daily, last = D.at(-1), groups = new Map();
-    for (const o of S.orders) { if (o.pot !== 'strong' || o.side !== 'buy') continue; const k = o.signalDate || o.execDate; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
-    const rebs = [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([sig, os]) => ({
-      sig, exec: os.map(o => o.fillDate || o.execDate).sort()[0], n: os.length,
+    // 一次換股＝同一天收盤排的買單與換股賣單：沒有股票符合、只賣不買的月份也要算一次（大跌時最可能發生），「最近 12／24 次」才數得準；重掛的賣單不算
+    for (const o of S.orders) { if (o.pot !== 'strong' || o.retryOf || !(o.side === 'buy' || o.reason === 'rebal')) continue; const k = o.signalDate || o.execDate; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
+    const rebs = [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([sig, all]) => { const os = all.filter(o => o.side === 'buy'); return {
+      sig, exec: all.map(o => o.fillDate || o.execDate).sort()[0], n: os.length,
       filled: os.filter(o => o.status === 'filled').length,
       limit: os.filter(o => o.status === 'unfilled' && /漲停/.test(o.note || '')).length,
-      pending: os.some(o => o.status === 'pending'),
-    }));
+      pending: all.some(o => o.status === 'pending'),
+    }; });
     const baseIx = d => { let k = -1; for (let i = 0; i < D.length && D[i].date < d; i++) k = i; return k; };
-    const ret = (a, b, key) => (D[a]?.[key] > 0 && D[b]?.[key] > 0 ? D[b][key] / D[a][key] - 1 : null);
+    // 某天缺價（Yahoo 偶爾整天給空值）時用前幾個交易日最近的一筆，和回測引擎沿用前一天的做法一樣，那一列才不會整列空白
+    const val = (i, key) => { for (let k = i; k >= 0 && k > i - 5; k--) if (D[k]?.[key] > 0) return D[k][key]; return null; };
+    const ret = (a, b, key) => { const x = val(a, key), y = val(b, key); return x && y ? y / x - 1 : null; };
     const done = rebs.filter(r => !r.pending && r.exec <= last.date && baseIx(r.exec) >= 0);
     const per = done.map((r, k) => {
       const a = baseIx(r.exec), nx = done[k + 1], b = nx ? baseIx(nx.exec) : D.length - 1, s = ret(a, b, 'strong'), e = ret(a, b, 'e50');

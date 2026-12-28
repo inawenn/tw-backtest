@@ -167,6 +167,38 @@ const cal = [...new Set(taiexRows.map(r => r[0]))].sort().filter(d => (cover.get
 const N = cal.length, calIdx = new Map(cal.map((d, i) => [d, i]));
 console.log(`[整理] 交易日 ${N} 天（${cal[0]} → ${cal[N - 1]}）`);
 
+// 0050 補洞：Yahoo 偶爾整天給空值（例如 2026-12-21，證交所那天有成交），改向證交所補那個月（每月一次請求，新的月份先補，每次最多 6 個月）。
+// 還原價＝證交所收盤 × 前後交易日的還原因子；前後因子不同時，用證交所的漲跌判斷那天是不是除息日。補不到就照舊留空（回測與模擬下單都會沿用前一天）
+async function fillEtfGaps(rows) {
+  const have = new Set(rows.map(r => r[0])), gaps = cal.filter(d => !have.has(d));
+  if (!gaps.length) return;
+  const months = [...new Set(gaps.map(d => d.slice(0, 7)))].reverse(), filled = [];
+  for (const ym of months.slice(0, 6)) {
+    try {
+      const body = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ym.replace('-', '')}01&stockNo=0050&response=json`);
+      for (const r of body?.data || []) {
+        const m = String(r[0]).match(/^(\d+)\/(\d+)\/(\d+)$/), date = m && `${Number(m[1]) + 1911}-${m[2]}-${m[3]}`;
+        if (!date || have.has(date) || !gaps.includes(date)) continue;
+        const num = v => Number(String(v).replace(/[^\d.\-]/g, '')), o = num(r[3]), c = num(r[6]), chg = num(r[7]), vol = num(r[1]);
+        if (!(c > 0)) continue;
+        const prev = rows.findLast(x => x[0] < date), next = rows.find(x => x[0] > date);
+        const fp = prev ? prev[3] / prev[2] : null, fn = next ? next[3] / next[2] : null;
+        const exDay = /X/i.test(String(r[7])) || (prev && Number.isFinite(chg) && Math.abs(c - chg - prev[2]) > 0.011);
+        const f = fp != null && fn != null && Math.abs(fp / fn - 1) <= 2e-4 ? fn : exDay ? (fn ?? fp) : (fp ?? fn);
+        rows.push([date, o > 0 ? o : c, c, f != null ? c * f : c, vol > 0 ? vol : 0]);
+        have.add(date); filled.push(date);
+      }
+    } catch (e) {
+      console.log(`[0050] ${ym} 向證交所補資料失敗（${e.message}）`);
+    }
+    await sleep(3500);
+  }
+  rows.sort((x, y) => (x[0] < y[0] ? -1 : 1));
+  const left = gaps.filter(d => !have.has(d));
+  console.log(`[0050] Yahoo 缺 ${gaps.length} 天，向證交所補了 ${filled.length} 天${filled.length ? `（${filled.join('、')}）` : ''}${left.length ? `；還缺 ${left.slice(-10).join('、')}` : ''}`);
+}
+await fillEtfGaps(etfRows);
+
 // 每檔對齊到交易日曆
 const stocks = universe.map((s, k) => {
   const rows = (series[k] || []).filter(r => calIdx.has(r[0]));
