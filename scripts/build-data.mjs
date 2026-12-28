@@ -287,8 +287,13 @@ async function buildRevenue() {
   for (const ym of [...months].reverse()) for (const [mk, ky] of REV_PAGES) { const c = read(mk, ky, ym); if (!c || !c.final) todo.push([mk, ky, ym]); }
   const s = { got: 0, notYet: 0, failed: 0, note: '' };
   let fails = 0;
-  for (const [mk, ky, ym] of todo) {
+  // 失敗的頁面在最後重試一次：中間缺一頁，網站就只能用缺口之後的連續月份
+  const retry = [];
+  const queue = todo.map(x => [...x, false]);
+  for (let qi = 0; qi < queue.length; qi++) {
+    const [mk, ky, ym, again] = queue[qi];
     if (Date.now() > deadline) break;
+    if (again && qi === todo.length) await sleep(15000);
     try {
       const rows = await fetchRevPage(mk, ky, ym);
       if (rows) { fs.writeFileSync(fileOf(mk, ky, ym), JSON.stringify({ final: isFinal(ym), at: new Date().toISOString(), rows })); s.got++; }
@@ -296,12 +301,13 @@ async function buildRevenue() {
       else { fs.writeFileSync(fileOf(mk, ky, ym), JSON.stringify({ final: true, at: new Date().toISOString(), rows: {} })); s.got++; } // 舊月份確定沒有這頁
       fails = 0;
     } catch (e) {
-      s.failed++;
+      if (!again) { queue.push([mk, ky, ym, true]); retry.push(`${mk}${ky} ${ym}`); } else s.failed++;
       if (++fails >= 5) { s.note = `連續失敗 5 次，這次先停（${e.message}）`; break; }
       await sleep(8000);
     }
     await sleep(R_GAP + Math.random() * 1000);
   }
+  if (retry.length) s.note = [s.note, `重試 ${retry.join('、')}`].filter(Boolean).join('；');
   // 從最新一個有資料的月份往回，取上市與上櫃本國公司兩頁都有的連續月份
   const have = ym => read('sii', 0, ym) && read('otc', 0, ym);
   let last = months.length - 1;
