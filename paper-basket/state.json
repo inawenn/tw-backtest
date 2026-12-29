@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "模擬帳戶，不會送出真實委託；由四個成員的紀錄合成（scripts/paper-basket.mjs）",
+ "note": "模擬帳戶，不會送出真實委託；由成員的紀錄合成（scripts/paper-basket.mjs）",
  "config": {
   "etfCapital": 0,
   "strongCapital": 1000000,
@@ -16,7 +16,7 @@
  "initDate": "2026-12-24",
  "startDate": "2026-12-28",
  "lastDate": "2026-12-29",
- "updated": "2026-12-29T14:39:38.104Z",
+ "updated": "2026-12-29T16:19:39.554Z",
  "etf": {
   "cash": 0,
   "shares": 0,
