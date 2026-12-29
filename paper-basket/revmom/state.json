@@ -1,0 +1,111 @@
+{
+ "version": 1,
+ "note": "模擬帳戶，不會送出真實委託",
+ "config": {
+  "etfCapital": 0,
+  "strongCapital": 250000,
+  "strategy": {
+   "mode": "revmom",
+   "pickMax": 10,
+   "stopPct": 10
+  }
+ },
+ "rules": {
+  "strong": "個股籃：月營收動能",
+  "etf": "大盤開關（0050＋60 日季線，每週看一次）"
+ },
+ "createdAt": "2026-12-29T14:29:05.673Z",
+ "initDate": "2026-12-24",
+ "startDate": "2027-01-12",
+ "lastDate": "2026-12-24",
+ "etf": {
+  "cash": 0,
+  "shares": 0,
+  "want": false,
+  "decidedWeek": "2026-12-24",
+  "gate": {
+   "date": "2026-12-24",
+   "close": 38040.02,
+   "ma": 42644.99,
+   "on": false
+  },
+  "buyDate": null,
+  "buyPx": null,
+  "cost": 0,
+  "divs": 0
+ },
+ "strong": {
+  "cash": 250000,
+  "positions": []
+ },
+ "orders": [],
+ "events": [],
+ "daily": [
+  {
+   "date": "2026-12-24",
+   "etf": 0,
+   "strong": 250000,
+   "total": 250000,
+   "etfCash": 0,
+   "strongCash": 250000,
+   "held": 0,
+   "e50": 89.25
+  }
+ ],
+ "runs": [
+  {
+   "at": "2026-12-29T14:29:05.673Z",
+   "event": "push",
+   "dataDate": "2026-12-24",
+   "processed": [],
+   "notes": [
+    "開始記錄：月營收動能每月換一次股，下一個換股日是 2027-01-11（收盤排單），2027-01-12 中午第一次成交，在那之前先放現金"
+   ]
+  }
+ ],
+ "backtest": null,
+ "summary": {
+  "asOf": "2026-12-24",
+  "dataDate": "2026-12-24",
+  "nextDay": "2026-12-28",
+  "start": {
+   "etf": 0,
+   "strong": 250000,
+   "total": 250000
+  },
+  "paper": {
+   "etf": 0,
+   "strong": 250000,
+   "total": 250000
+  },
+  "backtest": null,
+  "slippage": {
+   "count": 0,
+   "avgPct": null,
+   "worstPct": null,
+   "buyAvgPct": null,
+   "sellAvgPct": null,
+   "estimated": 0,
+   "etfNoonAvgPct": null
+  },
+  "late": 0,
+  "unfilled": 0,
+  "match": null,
+  "holdings": [],
+  "etf": {
+   "shares": 0,
+   "cash": 0,
+   "value": 0,
+   "want": false,
+   "gate": {
+    "date": "2026-12-24",
+    "close": 38040.02,
+    "ma": 42644.99,
+    "on": false
+   },
+   "buyDate": null,
+   "buyPx": null
+  }
+ },
+ "updated": "2026-12-29T14:29:05.673Z"
+}
