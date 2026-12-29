@@ -9,7 +9,7 @@ on:
     - cron: '0 13 * * 1-5'      # 台北 21:00 補跑：資料晚到，或傍晚那次在等持股的當天資料
   push:
     branches: [main]
-    paths: ['scripts/paper.mjs', 'scripts/foreign.mjs', 'scripts/revenue.mjs', 'site/engine.js', '.github/workflows/paper.yml', 'paper/config.json', 'paper-foreign/config.json', 'paper-revmom/config.json', 'paper-mix82/config.json', 'paper-mix73/config.json', 'scripts/paper-basket.mjs', 'paper-basket/config.json', 'paper-basket/*/config.json']
+    paths: ['scripts/paper.mjs', 'scripts/foreign.mjs', 'scripts/revenue.mjs', 'site/engine.js', '.github/workflows/paper.yml', 'paper/config.json', 'paper-foreign/config.json', 'paper-revmom/config.json', 'paper-mix82/config.json', 'paper-mix73/config.json', 'scripts/paper-basket.mjs', 'paper-basket/config.json', 'paper-basket/*/config.json', 'paper-basket55/config.json', 'paper-basket55/*/config.json']
   workflow_dispatch:
 
 permissions:
@@ -93,6 +93,44 @@ jobs:
         if: always()
         run: node scripts/paper-basket.mjs
 
+      # 大盤開關 50%＋個股籃 50%（策略組合研究的「D」）：0050 大盤開關 50 萬，上面 4 種選股各 12.5 萬，各自記帳（paper-basket55/ 底下五個資料夾），
+      # 再合成一個帳戶給網頁看（paper-basket55/state.json）。每份錢不互相挪、不調回原比例
+      - name: 大盤開關 50%＋個股籃 50%：0050 大盤開關
+        if: always()
+        env:
+          PAPER_DIR: paper-basket55/etf
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 50%＋個股籃 50%：月營收動能
+        if: always()
+        env:
+          PAPER_DIR: paper-basket55/revmom
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 50%＋個股籃 50%：營收動能＋營收驚喜
+        if: always()
+        env:
+          PAPER_DIR: paper-basket55/revsue
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 50%＋個股籃 50%：營收動能＋投信買超
+        if: always()
+        env:
+          PAPER_DIR: paper-basket55/revtru
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 50%＋個股籃 50%：外資排名版
+        if: always()
+        env:
+          PAPER_DIR: paper-basket55/foreign
+        run: node scripts/paper.mjs
+
+      - name: 大盤開關 50%＋個股籃 50%：合成一個帳戶
+        if: always()
+        env:
+          PAPER_BASKET_DIR: paper-basket55
+        run: node scripts/paper-basket.mjs
+
       # 改程式時多跑一次檢查：把最近 250 個交易日（約一年）當成每天各跑一次，和回測比對；結果在這次執行的註記，不寫進 paper/。
       # 改程式後回測網站重新部署完（帶著新資料）也再檢查一次
       - name: 檢查：重播最近 250 個交易日
@@ -155,13 +193,24 @@ jobs:
           cp paper-basket/revtru/config.json paper-basket/revtru/holidays.json "$PAPER_DIR/"
           node scripts/paper.mjs
 
+      # 只有 0050 部分（沒有個股）的成員設定，另外重播一次確認這種設定能跑
+      - name: 檢查：大盤開關 50%＋個股籃 50% 的 0050 部分重播
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
+        env:
+          PAPER_DIR: ${{ runner.temp }}/replay-basket55-etf
+          PAPER_REPLAY_DAYS: '250'
+        run: |
+          mkdir -p "$PAPER_DIR"
+          cp paper-basket55/etf/config.json paper-basket55/etf/holidays.json "$PAPER_DIR/"
+          node scripts/paper.mjs
+
       # 失敗時也存檔：各帳戶資料夾的 run.json 會寫下錯誤原因
       - name: 存進 GitHub（每天的單在成交前就有時間記錄，事後改不了）
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add paper paper-foreign paper-revmom paper-mix82 paper-mix73 paper-basket
+          git add paper paper-foreign paper-revmom paper-mix82 paper-mix73 paper-basket paper-basket55
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "模擬下單紀錄 $(TZ=Asia/Taipei date '+%F %H:%M')"
           for i in 1 2 3; do

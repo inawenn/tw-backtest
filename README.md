@@ -37,7 +37,7 @@
 | `scripts/verify.mjs` | 和 tw-trading-dashboard 的回測文件對照：0050 方案必須一致，強勢股比對交易筆數、勝率、最大跌幅與 18 種參數變化；沒過就不部署，結果寫在每次 Actions 的摘要 |
 | `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新上市的普通股（不含存託憑證） |
 | `.github/workflows/deploy.yml` | 排程、下載資料、驗證、部署 |
-| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/`、`paper-mix82/`、`paper-mix73/`、`scripts/paper-basket.mjs`、`paper-basket/` | 模擬下單紀錄（程式、排程、網頁、六個帳戶的紀錄檔；個股籃由四個成員合成） |
+| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/`、`paper-mix82/`、`paper-mix73/`、`scripts/paper-basket.mjs`、`paper-basket/`、`paper-basket55/` | 模擬下單紀錄（程式、排程、網頁、七個帳戶的紀錄檔；個股籃由四個成員合成，大盤開關 50%＋個股籃 50% 由五個成員合成） |
 
 ## 手動更新資料
 

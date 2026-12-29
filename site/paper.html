@@ -41,6 +41,7 @@
     <a id="tab-mix82" href="paper.html?a=mix82">大盤開關 80%＋月營收動能 20%</a>
     <a id="tab-mix73" href="paper.html?a=mix73">大盤開關 70%＋月營收動能 30%</a>
     <a id="tab-basket" href="paper.html?a=basket">個股籃（4 種選股各 1/4）</a>
+    <a id="tab-basket55" href="paper.html?a=basket55">大盤開關 50%＋個股籃 50%</a>
   </nav>
   <div id="status" class="status busy">讀取紀錄中…</div>
   <div id="out" hidden>
@@ -106,7 +107,8 @@
       <p id="rulesMain">規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
       <p id="rulesRevmom" hidden>月營收動能版：FinLab 公開的規則。每月 11 日以後的第一個交易日收盤（上個月營收公告期限是 10 日），從當天成交值前 250 名、股價 10 元以上的股票裡，挑「近 3 個月平均營收高於近 12 個月平均、收盤站上 20／60／120 日線」的，依近 5 日平均漲幅取前 10 名；隔天中午賣掉不在名單裡的、買進名單裡還沒持有的。每天收盤跌到買價 −10% 就隔天中午賣，空出來的錢等下個月換股；不看大盤。<span id="revOnly">只有強勢股部分、起始 20 萬。</span>2019～2026 回測 20.8 倍、最大跌幅 44%（0050 一直抱著 5.76 倍、34%），但優勢靠「11 日一過就換股」，晚 3～4 天就少掉大半，近 3 年也變小；一個月只換一次，要看好幾個月才看得出差別。研究工具，不構成投資建議。</p>
       <p id="rulesMix" hidden>大盤開關＋月營收動能：App 自動選股（2026-12-27 起的預設）建議的分法。0050 部分照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手），個股部分照上面的月營收動能規則，兩部分各自運作、不會互相挪錢；回測的比例試算有每年調回原比例，所以長期下來兩者的比例會和回測慢慢不同。2019/03～2026/12 回測（每年調回）：80%／20% 是 1 元變成 6.56 元、最大跌幅 22%，70%／30% 是 7.78 元、24%；0050 一直抱著 5.76 元、34%。</p>
-      <p id="rulesBasket" hidden>個股籃：2026-12-29 策略組合研究的做法，把錢平分給 4 種選股，各自運作、不互相挪錢、不定期調回 1/4。① 月營收動能（上面那套規則）② 營收動能＋營收驚喜：同樣的條件與換股日，排名改成「近 5 日漲幅百分位＋營收驚喜百分位」（營收驚喜＝上個月營收年增率比之前 12 個月的年增率平均高多少，再除以它們的起伏）③ 營收動能＋投信買超：排名改成「近 5 日漲幅百分位＋投信近 20 日買超占成交金額百分位」④ 外資排名版：強勢股輪動 v3.1 的候選股與出場規則（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、加權指數在季線下只賣不買、每天補位），只是改依外資近 20 日買超占成交金額排名。①～③ 各 10 檔、跌 10% 停損，換股日漲停買不到就留現金。三種營收排名挑到的股票只重疊 2～3 成，平均同時抱約 20 多檔。2019/03～2026/12 回測（成交值前 250 名、碰漲停就算買不到）個股籃 12.6 倍、最大跌幅 28%，月營收動能單獨 11.1 倍、46%；不過後三個成員是研究裡表現較好才挑進來的，有挑選偏差，所以先在這裡觀察新資料。每份 25 萬、合計 100 萬。研究工具，不構成投資建議。</p>
+      <p id="rulesBasket" hidden>個股籃：2026-12-29 策略組合研究的做法，把錢平分給 4 種選股，各自運作、不互相挪錢、不定期調回 1/4。① 月營收動能（上面那套規則）② 營收動能＋營收驚喜：同樣的條件與換股日，排名改成「近 5 日漲幅百分位＋營收驚喜百分位」（營收驚喜＝上個月營收年增率比之前 12 個月的年增率平均高多少，再除以它們的起伏）③ 營收動能＋投信買超：排名改成「近 5 日漲幅百分位＋投信近 20 日買超占成交金額百分位」④ 外資排名版：強勢股輪動 v3.1 的候選股與出場規則（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、加權指數在季線下只賣不買、每天補位），只是改依外資近 20 日買超占成交金額排名。①～③ 各 10 檔、跌 10% 停損，換股日漲停買不到就留現金。三種營收排名挑到的股票只重疊 2～3 成，平均同時抱約 20 多檔。2019/03～2026/12 回測（成交值前 250 名、碰漲停就算買不到）個股籃 12.6 倍、最大跌幅 28%，月營收動能單獨 11.1 倍、46%；不過後三個成員是研究裡表現較好才挑進來的，有挑選偏差，所以先在這裡觀察新資料。<span id="basketMoney">每份 25 萬、合計 100 萬。</span>研究工具，不構成投資建議。</p>
+      <p id="rulesBasket55" hidden>大盤開關 50%＋個股籃 50%：2026-12-29 策略組合研究的「D」。0050 部分 50 萬照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）；個股部分 50 萬照上面的個股籃規則，4 種選股各 12.5 萬（月營收的三種各 10 檔，每檔約 1.25 萬；實際下單時最低手續費 20 元會比這裡多一點成本，這裡沒算）。每份錢各自運作、不互相挪錢，也不調回 50／50；研究裡的 D 每月調回比例，所以幾年後會和研究的數字慢慢不同。2019/03～2026/12 回測（每月調回）：一般 9.2 倍、最大跌幅 17%；晚一天 10.9 倍、17%；接近實盤 7.9 倍、19%。同期大盤開關 80%＋月營收動能 20% 是 6.5 倍／18%、7.4 倍／16%、5.7 倍／24%。研究工具，不構成投資建議。</p>
       <p id="rulesForeign" hidden>外資排名版：候選股、停損、60 日線、5 檔、中午成交和大盤季線開關都和 v3.1 一樣，只把「近 60 日漲幅排名」換成「外資近 20 日買超金額 ÷ 同期成交金額」排名（外資不含外資自營商，資料來自證交所與櫃買中心，每天盤後公布）。只有強勢股部分、起始 20 萬，和 v3.1 的強勢股部分一樣大，方便並排比較。2019～2026 回測 8.30 倍、最大跌幅 39%（v3.1 是 2.94 倍、64%），但最大的一筆賺錢來自 2020～21 年的長榮，2019、2020 兩年表現差；這裡是觀察用，看實際每天的單和回測差多少，不代表以後會贏。研究工具，不構成投資建議。</p>
     </div>
   </div>
@@ -116,15 +118,15 @@
 (() => {
   const host = location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] : 'inawenn';
   const repo = location.hostname.endsWith('github.io') ? (location.pathname.split('/')[1] || 'tw-backtest') : 'tw-backtest';
-  const DIRS = { main: 'paper', foreign: 'paper-foreign', revmom: 'paper-revmom', mix82: 'paper-mix82', mix73: 'paper-mix73', basket: 'paper-basket' };
-  const NAMES = { main: 'v3.1', foreign: '外資排名版', revmom: '月營收動能版', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket: '個股籃' };
-  const MIX = ['mix82', 'mix73'], STRONG3 = ['main', 'foreign', 'revmom', 'basket'], TOTAL3 = ['main', 'mix82', 'mix73'];
+  const DIRS = { main: 'paper', foreign: 'paper-foreign', revmom: 'paper-revmom', mix82: 'paper-mix82', mix73: 'paper-mix73', basket: 'paper-basket', basket55: 'paper-basket55' };
+  const NAMES = { main: 'v3.1', foreign: '外資排名版', revmom: '月營收動能版', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket: '個股籃', basket55: '大盤開關 50%＋個股籃 50%' };
+  const MIX = ['mix82', 'mix73'], STRONG3 = ['main', 'foreign', 'revmom', 'basket'], TOTALS = ['main', 'mix82', 'mix73', 'basket55'];
   const ACCT = DIRS[new URLSearchParams(location.search).get('a')] ? new URLSearchParams(location.search).get('a') : 'main';
   const rawOf = a => `https://raw.githubusercontent.com/${host}/${repo}/main/${DIRS[a]}/`;
   const RAW = rawOf(ACCT);
   const $ = id => document.getElementById(id);
   $(`tab-${ACCT}`).classList.add('on');
-  if (ACCT !== 'main') { document.title = `模擬下單紀錄：${NAMES[ACCT]}`; $('rulesMain').hidden = true; $(ACCT === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false; if (ACCT === 'basket') { $('rulesBasket').hidden = false; $('revOnly').hidden = true; } if (MIX.includes(ACCT)) { $('rulesMix').hidden = false; $('revOnly').hidden = true; } }
+  if (ACCT !== 'main') { document.title = `模擬下單紀錄：${NAMES[ACCT]}`; $('rulesMain').hidden = true; $(ACCT === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false; if (ACCT === 'basket' || ACCT === 'basket55') { $('rulesBasket').hidden = false; $('revOnly').hidden = true; } if (ACCT === 'basket55') { $('rulesBasket55').hidden = false; $('basketMoney').hidden = true; } if (MIX.includes(ACCT)) { $('rulesMix').hidden = false; $('revOnly').hidden = true; } }
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n0 = v => (v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(v).toLocaleString('en-US'));
   const px = v => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
@@ -148,7 +150,7 @@
       let why = '還沒有紀錄：第一次執行完成後才會出現。';
       if (ACCT !== 'main') {
         const run = await fetch(`${RAW}run.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
-        why = `${NAMES[ACCT]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : ACCT === 'foreign' ? '等回測網站把外資資料補齊後，會自動開始。' : MIX.includes(ACCT) ? '第一次執行完成後才會出現。' : '等回測網站把月營收資料補齊後，會自動開始。'}`;
+        why = `${NAMES[ACCT]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : ACCT === 'foreign' ? '等回測網站把外資資料補齊後，會自動開始。' : MIX.includes(ACCT) || ACCT === 'basket55' ? '第一次執行完成後才會出現。' : '等回測網站把月營收資料補齊後，會自動開始。'}`;
       }
       throw new Error(why);
     }
@@ -174,20 +176,20 @@
     $('compareCard').hidden = false;
   }
 
-  // 整個帳戶（0050＋個股）並排：v3.1 帳戶與兩個月營收動能比例，各自從開始記錄算，另外用最晚開始的那天當共同起點
+  // 整個帳戶（0050＋個股）並排：v3.1 帳戶、兩個月營收動能比例與大盤開關 50%＋個股籃 50%，各自從開始記錄算，另外用最晚開始的那天當共同起點
   function totals(all) {
-    const list = TOTAL3.map(a => [a, all[a]]).filter(([, S]) => S);
+    const list = TOTALS.map(a => [a, all[a]]).filter(([, S]) => S);
     if (list.length < 2) return;
     const totalAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.total; } return v; };
     const common = list.map(([, S]) => S.initDate).sort().at(-1);
-    const LABEL = { main: '大盤開關 80%＋強勢股 v3.1 20%', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%' };
+    const LABEL = { main: '大盤開關 80%＋強勢股 v3.1 20%', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket55: '大盤開關 50%＋個股籃 50%' };
     const row = (a, S) => {
       const s = S.summary, c = s.start.total, p = s.paper.total, b = s.backtest?.total ?? null, c0 = totalAt(S, common);
       return `<tr><td class="l">${a === ACCT ? `<b>${LABEL[a]}</b>` : `<a href="paper.html${a === 'main' ? '' : `?a=${a}`}">${LABEL[a]}</a>`}</td><td>${n0(c)}</td><td>${n0(p)}</td><td class="${cls(p - c)}">${sp((p / c - 1) * 100)}</td>
         <td class="${b == null ? '' : cls(b - c)}">${b == null ? '—' : sp((b / c - 1) * 100)}</td><td class="${c0 ? cls(p - c0) : ''}">${c0 ? sp((p / c0 - 1) * 100) : '—'}</td><td>${s.etf.want ? '持有 0050' : '現金'}</td><td>${s.holdings.length}</td></tr>`;
     };
     table($('totals'), [['', 'l'], ['起始'], ['現在'], ['報酬'], ['回測同期'], [`從 ${md(common)} 收盤起`], ['0050 部分'], ['個股檔數']], list.map(([a, S]) => row(a, S)));
-    $('totalNote').textContent = '三個帳戶的 0050 部分規則相同，差別只在個股部分用哪套規則、放幾成。月營收動能每月 11 日以後才換股，剛開始的幾週個股部分是現金。筆數少的時候差多少都不代表什麼。';
+    $('totalNote').textContent = '這幾個帳戶的 0050 部分規則相同，差別只在個股部分用哪套規則、放幾成。月營收動能每月 11 日以後才換股，剛開始的幾週個股部分大多是現金。筆數少的時候差多少都不代表什麼。';
     $('totalCard').hidden = false;
   }
   // 月營收動能健康檢查（月營收動能版與兩個比例帳戶的個股部分）：每次換股到下次換股比 0050 多賺多少、換股日漲停買不到幾檔、離停用門檻多遠。
