@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { FOREIGN_SOURCES, fetchForeignDay } from './foreign.mjs';
+import { FOREIGN_SOURCES, fetchInstDay } from './foreign.mjs';
 import { REV_PAGES, fetchRevPage, ymAdd } from './revenue.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -256,26 +256,28 @@ const data = {
 const json = JSON.stringify(data), gz = zlib.gzipSync(Buffer.from(json), { level: 9 });
 fs.writeFileSync(path.join(OUT, 'market.json.gz'), gz);
 
-/* ---------- 外資買賣超：模擬下單「外資排名版」用，另存 foreign.json.gz（回測網站本身不下載） ---------- */
-// 每次最多花 FOREIGN_BUDGET_MIN 分鐘（預設 10），新的日子先抓，再往回補到 2019 年初；抓過的存在 .cache/foreign，下次不重抓。
+/* ---------- 外資與投信買賣超：模擬下單「外資排名版」「營收動能＋投信」用，另存 foreign.json.gz、trust.json.gz（回測網站本身不下載） ---------- */
+// 每次最多花 FOREIGN_BUDGET_MIN 分鐘（預設 10），新的日子先抓，再往回補到 2019 年初；抓過的存在 .cache/foreign、.cache/trust，下次不重抓。
+// 外資和投信是同一份表的兩欄，一次請求一起存；投信是後來才加的，以前只存外資的日子會再抓一次（一樣新的先抓）。
 // 兩個來源同時抓、各自每 3～4 秒一次，不造成證交所與櫃買中心負擔。這段失敗不影響網站部署。
-const F_FROM = '2019-01-01', F_GAP = 3200;
+const F_FROM = '2019-01-01', F_GAP = 3200, INST = ['foreign', 'trust'];
 async function buildForeign() {
   const t1 = Date.now(), deadline = t1 + (Number(process.env.FOREIGN_BUDGET_MIN) || 10) * 60e3;
   const dates = cal.filter(d => d >= F_FROM), stat = {};
-  const dirOf = src => path.join(ROOT, '.cache', 'foreign', src), fileOf = (src, d) => path.join(dirOf(src), `${d}.json`);
+  const dirOf = (kind, src) => path.join(ROOT, '.cache', kind, src), fileOf = (kind, src, d) => path.join(dirOf(kind, src), `${d}.json`);
+  const done = (src, d) => INST.every(kind => fs.existsSync(fileOf(kind, src, d)));
   await Promise.all(Object.keys(FOREIGN_SOURCES).map(async src => {
-    fs.mkdirSync(dirOf(src), { recursive: true });
+    for (const kind of INST) fs.mkdirSync(dirOf(kind, src), { recursive: true });
     const s = (stat[src] = { got: 0, empty: 0, notYet: 0, failed: 0, note: '' });
-    const todo = dates.filter(d => !fs.existsSync(fileOf(src, d))).reverse();
+    const todo = dates.filter(d => !done(src, d)).reverse();
     let fails = 0;
     for (const d of todo) {
       if (Date.now() > deadline) break;
       try {
-        const o = await fetchForeignDay(src, d);
-        if (o) { fs.writeFileSync(fileOf(src, d), JSON.stringify(o)); s.got++; }
-        else if (d < addDays(NOW.date, -7)) { fs.writeFileSync(fileOf(src, d), '{"empty":1}'); s.empty++; } // 舊的日子確定沒有資料
-        else s.notYet++;                                                                                     // 最近幾天可能還沒公布，下次再試
+        const o = await fetchInstDay(src, d);
+        if (o) { for (const kind of INST) fs.writeFileSync(fileOf(kind, src, d), JSON.stringify(o[kind])); s.got++; }
+        else if (d < addDays(NOW.date, -7)) { for (const kind of INST) fs.writeFileSync(fileOf(kind, src, d), '{"empty":1}'); s.empty++; } // 舊的日子確定沒有資料
+        else s.notYet++;                                                                                                                  // 最近幾天可能還沒公布，下次再試
         fails = 0;
       } catch (e) {
         s.failed++;
@@ -284,24 +286,28 @@ async function buildForeign() {
       }
       await sleep(F_GAP + Math.random() * 800);
     }
-    s.left = dates.filter(d => !fs.existsSync(fileOf(src, d))).length;
+    s.left = Object.fromEntries(INST.map(kind => [kind, dates.filter(d => !fs.existsSync(fileOf(kind, src, d))).length]));
   }));
   // 兩個來源都有資料的日子才算；只有一邊時當作那天缺資料（排名時不算進 20 日）
-  const read = (src, d) => { try { const o = JSON.parse(fs.readFileSync(fileOf(src, d), 'utf8')); return o.empty ? null : o; } catch { return null; } };
-  const fdates = [], net = Object.fromEntries(out.map(s => [s.id, []]));
-  for (const d of dates) {
-    const a = read('twse', d), b = read('tpex', d);
-    if (!a || !b) continue;
-    fdates.push(d);
-    for (const id in net) net[id].push(Math.round((a[id] ?? b[id] ?? 0) / 1000)); // 單位：張
+  const read = (kind, src, d) => { try { const o = JSON.parse(fs.readFileSync(fileOf(kind, src, d), 'utf8')); return o.empty ? null : o; } catch { return null; } };
+  const result = {};
+  for (const kind of INST) {
+    const fdates = [], net = Object.fromEntries(out.map(s => [s.id, []]));
+    for (const d of dates) {
+      const a = read(kind, 'twse', d), b = read(kind, 'tpex', d);
+      if (!a || !b) continue;
+      fdates.push(d);
+      for (const id in net) net[id].push(Math.round((a[id] ?? b[id] ?? 0) / 1000)); // 單位：張
+    }
+    for (const id in net) if (!net[id].some(v => v)) delete net[id];
+    const fgz = zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, unit: 1000, updated: new Date().toISOString(), dates: fdates, net })), { level: 9 });
+    fs.writeFileSync(path.join(OUT, `${kind}.json.gz`), fgz);
+    result[kind] = { first: fdates[0] || null, last: fdates.at(-1) || null, days: fdates.length, of: dates.length, bytes: fgz.length };
   }
-  for (const id in net) if (!net[id].some(v => v)) delete net[id];
-  const fgz = zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, unit: 1000, updated: new Date().toISOString(), dates: fdates, net })), { level: 9 });
-  fs.writeFileSync(path.join(OUT, 'foreign.json.gz'), fgz);
-  const info = { first: fdates[0] || null, last: fdates.at(-1) || null, days: fdates.length, of: dates.length, bytes: fgz.length };
-  const srcLine = Object.entries(stat).map(([k, s]) => `${FOREIGN_SOURCES[k].name} 新抓 ${s.got}、沒資料 ${s.empty}、還沒公布 ${s.notYet}、失敗 ${s.failed}、還缺 ${s.left} 天${s.note ? `（${s.note}）` : ''}`).join('；');
-  console.log(`[外資] ${info.days}/${info.of} 天（${info.first} → ${info.last}），${(fgz.length / 1e6).toFixed(2)} MB，${Math.round((Date.now() - t1) / 1000)} 秒；${srcLine}`);
-  return { ...info, srcLine };
+  const srcLine = Object.entries(stat).map(([k, s]) => `${FOREIGN_SOURCES[k].name} 新抓 ${s.got}、沒資料 ${s.empty}、還沒公布 ${s.notYet}、失敗 ${s.failed}、還缺外資 ${s.left.foreign}／投信 ${s.left.trust} 天${s.note ? `（${s.note}）` : ''}`).join('；');
+  const F = result.foreign, T = result.trust;
+  console.log(`[外資] ${F.days}/${F.of} 天（${F.first} → ${F.last}）；[投信] ${T.days}/${T.of} 天（${T.first} → ${T.last}）；${((F.bytes + T.bytes) / 1e6).toFixed(2)} MB，${Math.round((Date.now() - t1) / 1000)} 秒；${srcLine}`);
+  return { ...F, trust: T, srcLine };
 }
 /* ---------- 月營收：月營收動能（回測網站的方案與模擬下單）用，另存 revenue.json.gz ---------- */
 // 每月 4 頁（上市、上櫃 × 本國、KY），新的月份先抓、再往回補到 2017 年 1 月，每 2.5～3.5 秒一次；和外資同時抓（不同主機）。
@@ -372,8 +378,8 @@ await Promise.all([
   buildRevenue().then(x => { revenue = x; }, e => console.log(`[月營收] 失敗（${e.message}），這次不更新月營收資料`)),
 ]);
 
-const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes }, revenue: revenue && { first: revenue.first, last: revenue.last, months: revenue.months, of: revenue.of, cover: revenue.cover, bytes: revenue.bytes } };
+const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes }, trust: foreign?.trust || null, revenue: revenue && { first: revenue.first, last: revenue.last, months: revenue.months, of: revenue.of, cover: revenue.cover, bytes: revenue.bytes } };
 fs.writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(meta));
 console.log(`[完成] 網站資料 ${out.length} 檔，原始 ${(json.length / 1e6).toFixed(1)} MB，壓縮後 ${(gz.length / 1e6).toFixed(2)} MB，資料到 ${cal[N - 1]}`);
 const summary = process.env.GITHUB_STEP_SUMMARY;
-if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）：${foreign.srcLine}\n` : '- 外資買賣超：這次沒有更新\n'}${revenue ? `- 月營收 ${revenue.months}/${revenue.of} 個月（${revenue.first} → ${revenue.last}，最新月份完整度 ${revenue.cover ?? '—'}）：${revenue.line}\n` : '- 月營收：這次沒有更新\n'}\n`);
+if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）、投信買賣超 ${foreign.trust.days}/${foreign.trust.of} 天（${foreign.trust.first} → ${foreign.trust.last}）：${foreign.srcLine}\n` : '- 外資與投信買賣超：這次沒有更新\n'}${revenue ? `- 月營收 ${revenue.months}/${revenue.of} 個月（${revenue.first} → ${revenue.last}，最新月份完整度 ${revenue.cover ?? '—'}）：${revenue.line}\n` : '- 月營收：這次沒有更新\n'}\n`);

@@ -6,13 +6,14 @@
 //       PAPER_DIR=paper-foreign node scripts/paper.mjs ——外資排名版（同樣的候選改依外資近 20 日買超比例排名，只有強勢股部分，和 v3.1 並排觀察）
 //       PAPER_DIR=paper-revmom node scripts/paper.mjs ——月營收動能版（FinLab 公開規則，每月 11 日後第一個交易日換股，只有強勢股部分，並排觀察）
 //       PAPER_DIR=paper-mix82／paper-mix73 node scripts/paper.mjs ——大盤開關 80%／70%＋月營收動能 20%／30%（App 自動選股的建議比例）
+//       PAPER_DIR=paper-basket/<成員> node scripts/paper.mjs ——個股籃的四個成員各自記帳，之後由 scripts/paper-basket.mjs 合成一個帳戶
 // 檢查：PAPER_REPLAY_DAYS=60 PAPER_DIR=暫存資料夾 node scripts/paper.mjs ——把最近 60 個交易日當成每天跑一次重播，結果和回測比對（不寫進 paper/）
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, attachForeign, attachRevenue, canFill, isRevDay, makePasses, rankList, revRank, roundTick, sma, ymAdd } from '../site/engine.js';
-import { fetchForeignDay } from './foreign.mjs';
+import { decode, run, sanitize, weekKey, FEE, TAX, ETF_TAX, REASONS, aboveMa, attachForeign, attachRevenue, attachTrust, canFill, isRevDay, makePasses, rankList, revRank, roundTick, sma, ymAdd } from '../site/engine.js';
+import { fetchInstDay } from './foreign.mjs';
 import { REV_PAGES, fetchRevPage } from './revenue.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +32,7 @@ const P = sanitize(STRATEGY);
 const K = P.pickMax;
 const FOREIGN = P.rankBy === 'foreign20';
 const REVMOM = P.mode === 'revmom';
+const TRUST = REVMOM && P.revRankBy === 'trust';   // 營收動能＋投信：排名要用投信近 20 日買超
 const LABEL = String(CONFIG0.label || '強勢股輪動 v3.1');
 const WAIT_UNTIL = '20:45';       // 持股的當天資料還沒到齊時，傍晚那次先不記，等 21:00 那次
 const RUNS_KEEP = 120;
@@ -117,17 +119,19 @@ async function loadMarket(now, closed) {
   let text;
   try { text = zlib.gunzipSync(buf).toString('utf8'); } catch { text = buf.toString('utf8'); }
   const M = decode(JSON.parse(text));
-  if (FOREIGN) await loadForeign(M, meta, now);
+  if (FOREIGN) await loadInst(M, meta, now, 'foreign');
+  if (TRUST) await loadInst(M, meta, now, 'trust');
   if (REVMOM) await loadRevenue(M, meta);
   return { M, meta };
 }
 
-// 外資排名版：讀網站另存的外資資料；最新一兩天還沒進去時，直接向證交所、櫃買中心補抓（各一次請求）。
-// 網站還沒有外資資料時 M.foreign 留空，由 main／replay 決定要等還是報錯
-async function loadForeign(M, meta, now) {
-  const r = await fetch(`${SITE}data/foreign.json.gz?v=${encodeURIComponent(meta.version || Date.now())}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(180000) });
+// 外資排名版（kind＝foreign）、營收動能＋投信（kind＝trust）：讀網站另存的外資或投信資料；最新一兩天還沒進去時，直接向證交所、櫃買中心補抓（各一次請求）。
+// 網站還沒有資料時 M.foreign／M.trust 留空，由 main／replay 決定要等還是報錯
+const INST_NAME = { foreign: '外資', trust: '投信' };
+async function loadInst(M, meta, now, kind) {
+  const r = await fetch(`${SITE}data/${kind}.json.gz?v=${encodeURIComponent(meta.version || Date.now())}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(180000) });
   if (r.status === 404) return;
-  if (!r.ok) throw new Error(`下載外資資料失敗：HTTP ${r.status}`);
+  if (!r.ok) throw new Error(`下載${INST_NAME[kind]}資料失敗：HTTP ${r.status}`);
   const buf = Buffer.from(await r.arrayBuffer());
   let F;
   try { F = JSON.parse(zlib.gunzipSync(buf).toString('utf8')); } catch { F = JSON.parse(buf.toString('utf8')); }
@@ -135,7 +139,7 @@ async function loadForeign(M, meta, now) {
   const added = [];
   for (const d of missing) {
     let a = null, b = null;
-    try { a = await fetchForeignDay('twse', d); await sleep(1500); b = await fetchForeignDay('tpex', d); } catch { /* 還沒公布或暫時連不上：這天先不算 */ }
+    try { a = (await fetchInstDay('twse', d))?.[kind]; await sleep(1500); b = (await fetchInstDay('tpex', d))?.[kind]; } catch { /* 還沒公布或暫時連不上：這天先不算 */ }
     if (!a || !b) continue;
     F.dates.push(d);
     const unit = F.unit || 1;
@@ -147,12 +151,12 @@ async function loadForeign(M, meta, now) {
     for (const id of Object.keys(F.net)) while (F.net[id].length < F.dates.length) F.net[id].push(0);
     added.push(d);
   }
-  attachForeign(M, F);
-  const got = new Set(F.dates);
-  M.foreign.added = added;
-  M.foreign.missing = missing.filter(d => !added.includes(d));
-  M.foreign.recent = M.cal.slice(-20).filter(d => got.has(d)).length; // 最近 20 個交易日裡有外資資料的天數
-  M.foreign.now = now;
+  (kind === 'trust' ? attachTrust : attachForeign)(M, F);
+  const got = new Set(F.dates), X = M[kind];
+  X.added = added;
+  X.missing = missing.filter(d => !added.includes(d));
+  X.recent = M.cal.slice(-20).filter(d => got.has(d)).length; // 最近 20 個交易日裡有資料的天數
+  X.now = now;
 }
 
 // 月營收動能版：讀網站另存的月營收。過了每月 11 日、網站還沒有上個月的營收（或還沒收齊）時，直接向公開資訊觀測站抓那個月（4 頁）。
@@ -384,7 +388,7 @@ function planRevMom(ctx, state, t) {
       pot: 'strong', side: 'buy', id: c.st.id, name: c.st.name, market: c.st.market, when: 'noon',
       signalDate: date, execDate, prevClose: r2(c.st.close[c.i]),
       budget: money(budget), planShares: Math.floor(budget / (c.st.close[c.i] * (1 + FEE))),
-      why: `月營收動能第 ${k + 1} 名：近 3 月營收比近 12 月平均 ${pct((c.r.r3 / c.r.r12 - 1) * 100)}${c.r.high12 ? `、${c.r.month} 營收創 12 個月新高` : ''}，近 ${P.revDays} 日平均每天 ${pct(c.v * 100)}`,
+      why: `${P.revRankBy === 'sue' ? '營收動能＋營收驚喜' : P.revRankBy === 'trust' ? '營收動能＋投信買超' : '月營收動能'}第 ${k + 1} 名：近 3 月營收比近 12 月平均 ${pct((c.r.r3 / c.r.r12 - 1) * 100)}${c.r.high12 ? `、${c.r.month} 營收創 12 個月新高` : ''}，近 ${P.revDays} 日平均每天 ${pct(c.v * 100)}${P.revRankBy === 'sue' ? `；營收驚喜 ${Number.isFinite(c.x) ? c.x.toFixed(2) : '（資料不足）'}` : P.revRankBy === 'trust' ? `；近 20 日投信買超占成交 ${Number.isFinite(c.x) ? pct(c.x * 100) : '（資料不足）'}` : ''}`,
     });
   });
   ctx.notes.push(`${date} 換股（用 ${need} 營收）：前 ${K} 名 ${top.map(c => `${c.st.id} ${c.st.name}`).join('、') || '（沒有股票符合）'}`);
@@ -525,6 +529,7 @@ function needsWait(ctx, state, t) {
   const missing = [...ids].filter(id => { const st = ctx.byId.get(id); return !st || st.cal[t] < 0; });
   if ((state.etf.shares > 0 || pendingOf(state, 'etf').length) && !(M.etf.close[t] > 0)) missing.push('0050');
   if (FOREIGN && M.foreign?.missing?.includes(date)) missing.push('外資買賣超');
+  if (TRUST && isRevDay(M.cal, t, P.revDay) && M.trust?.missing?.includes(date)) missing.push('投信買賣超');
   if (REVMOM && isRevDay(M.cal, t, P.revDay) && (!M.revenue?.idx.has(ymAdd(date.slice(0, 7), -1)) || M.revenue.cover < 0.9)) missing.push('上個月營收');
   return missing.length ? `${date} 還缺 ${missing.join('、')} 的當天資料，等 21:00 那次再記` : null;
 }
@@ -683,6 +688,22 @@ async function main() {
     if (f.missing.length) ctx.notes.push(`外資買賣超還沒有 ${f.missing.join('、')}，那天的排名少算一天`);
     if (why) ctx.notes.push(why);
   }
+  if (TRUST) {
+    const f = M.trust;
+    // 還沒開始記錄時，投信資料要先有最近 20 個交易日才開始；開始之後讀不到就是錯誤
+    const why = !f ? '回測網站還沒有投信資料（data/trust.json.gz）' : f.recent < 18 ? `投信資料最近 20 個交易日只有 ${f.recent} 天（${f.first} → ${f.last}）` : null;
+    if (why && !state) {
+      const lines = [`${why}，還不能排名；等每天的資料更新把投信資料補齊後自動開始記錄`, ...ctx.notes];
+      writeJson('run.json', { at: ctx.runAt, ok: true, waiting: true, event: EVENT, dataDate: meta.lastDate, notes: lines });
+      console.log(lines.join('\n'));
+      stepSummary(lines);
+      return;
+    }
+    if (!f) throw new Error('讀不到回測網站的投信資料（data/trust.json.gz）');
+    if (f.added.length) ctx.notes.push(`投信買賣超 ${f.added.join('、')} 直接向證交所、櫃買中心補抓`);
+    if (f.missing.length) ctx.notes.push(`投信買賣超還沒有 ${f.missing.join('、')}，那天的排名少算一天`);
+    if (why) ctx.notes.push(why);
+  }
   if (REVMOM) {
     const R = M.revenue;
     // 還沒開始記錄時，要先有至少 13 個月的營收才開始；開始之後讀不到就是錯誤
@@ -730,7 +751,8 @@ function annotate(level, title, lines) {
   console.log(`::${level} title=${t}::${body}`);
 }
 async function replay(days) {
-  if (path.dirname(DIR) === ROOT) throw new Error('重播要用 PAPER_DIR 指定暫存資料夾，不能寫進 paper/、paper-foreign/ 或 paper-revmom/');
+  const rel = path.relative(ROOT, DIR);
+  if (!rel || !(rel.startsWith('..') || path.isAbsolute(rel))) throw new Error('重播要用 PAPER_DIR 指定專案外的暫存資料夾，不能寫進 paper/ 這些模擬帳戶');
   const now = taipeiNow(), notes = [];
   const config = readJson('config.json', null);
   if (!config) throw new Error(`找不到 ${DIR}/config.json`);
@@ -741,6 +763,11 @@ async function replay(days) {
     // 外資資料是逐日補齊的：重播只從外資資料滿 20 天之後開始
     const fi = M.foreign?.first ? M.cal.indexOf(M.foreign.first) : -1;
     if (fi < 0 || fi + 22 > M.N - 6) { annotate('notice', `重播（${LABEL}）先跳過`, [M.foreign ? `外資資料只有 ${M.foreign.first} → ${M.foreign.last}，還不夠重播` : '回測網站還沒有外資資料']); return; }
+    from = Math.max(from, fi + 22);
+  }
+  if (TRUST) {
+    const fi = M.trust?.first ? M.cal.indexOf(M.trust.first) : -1;
+    if (fi < 0 || fi + 22 > M.N - 6) { annotate('notice', `重播（${LABEL}）先跳過`, [M.trust ? `投信資料只有 ${M.trust.first} → ${M.trust.last}，還不夠重播` : '回測網站還沒有投信資料']); return; }
     from = Math.max(from, fi + 22);
   }
   if (REVMOM) {

@@ -1,0 +1,9 @@
+{
+ "label": "個股籃（4 種選股各 1/4）",
+ "sleeves": [
+  { "key": "revmom", "dir": "revmom", "label": "月營收動能" },
+  { "key": "revsue", "dir": "revsue", "label": "營收動能＋營收驚喜" },
+  { "key": "revtru", "dir": "revtru", "label": "營收動能＋投信買超" },
+  { "key": "foreign", "dir": "foreign", "label": "外資排名版" }
+ ]
+}

@@ -17,6 +17,9 @@ export const DEFAULTS = Object.freeze({
   rankBy: 'ret', // ret：近 rankDays 日漲幅；foreign20：外資近 20 日買超金額 ÷ 成交金額（要先 attachForeign，目前只有模擬下單用）
   // mode：rotation＝強勢股輪動（每天補位）；revmom＝月營收動能（FinLab 公開規則：每月 revDay 日後第一個交易日換股，要先 attachRevenue；網站的 worker.js 會另外下載月營收）
   mode: 'rotation', revDays: 5, revDay: 11, revPool: 250,
+  // revRankBy（月營收動能的排名）：ret＝近 revDays 日平均漲幅；sue＝漲幅百分位＋營收驚喜百分位；trust＝漲幅百分位＋投信近 20 日買超百分位（要先 attachTrust）。
+  // 後兩種是 2026-12-29 策略組合研究「個股籃」的成員，目前只有模擬下單用
+  revRankBy: 'ret',
 });
 
 export const LIMITS = Object.freeze({
@@ -25,7 +28,7 @@ export const LIMITS = Object.freeze({
   stopPct: [0, 90], exitMa: [0, 240], takeProfitPct: [0, 1000], trailPct: [0, 90], maxHoldDays: [0, 2000],
   feeDiscount: [0.1, 1], gateMa: [5, 240], revDays: [1, 20], revDay: [1, 28], revPool: [50, 250],
 });
-const CHOICES = { etfMode: ['hold', 'gate', 'cash'], refill: ['day', 'week'], when: ['noon', 'open', 'close'], etfWhen: ['noon', 'open', 'close'], gateCheck: ['week', 'day'], rankBy: ['ret', 'foreign20'], mode: ['rotation', 'revmom'] };
+const CHOICES = { etfMode: ['hold', 'gate', 'cash'], refill: ['day', 'week'], when: ['noon', 'open', 'close'], etfWhen: ['noon', 'open', 'close'], gateCheck: ['week', 'day'], rankBy: ['ret', 'foreign20'], mode: ['rotation', 'revmom'], revRankBy: ['ret', 'sue', 'trust'] };
 const INTEGER = ['poolMax', 'barsMin', 'fastMa', 'slowMa', 'rankDays', 'marketMa', 'pickMax', 'sectorMax', 'exitMa', 'maxHoldDays', 'gateMa', 'revDays', 'revDay', 'revPool'];
 // 開始、結束日期與資金不屬於策略本身，套用預設方案時保留
 export const ACCOUNT_KEYS = ['start', 'end', 'capital'];
@@ -97,25 +100,31 @@ export function decode(raw) {
 }
 
 // 外資買賣超（scripts/build-data.mjs 另存的 foreign.json.gz）：每檔建立「外資買賣超金額」與「有資料的天數」的前綴和
-export function attachForeign(M, F) {
+// 每天買賣超股數 × 收盤價的累加（pv）與有資料天數的累加（ph），外資、投信共用
+function attachNet(M, F, pv, ph) {
   const unit = F.unit || 1, di = new Map(F.dates.map((d, k) => [d, k])), tk = M.cal.map(d => (di.has(d) ? di.get(d) : -1));
   for (const st of M.stocks) {
-    const arr = F.net[st.id], pfv = new Float64Array(st.n + 1), phv = new Int32Array(st.n + 1);
+    const arr = F.net[st.id], v = new Float64Array(st.n + 1), h = new Int32Array(st.n + 1);
     for (let i = 0; i < st.n; i++) {
       const k = tk[st.barCal[i]], sh = k >= 0 && arr ? (arr[k] || 0) * unit : 0;
-      pfv[i + 1] = pfv[i] + sh * st.close[i]; phv[i + 1] = phv[i] + (k >= 0 ? 1 : 0);
+      v[i + 1] = v[i] + sh * st.close[i]; h[i + 1] = h[i] + (k >= 0 ? 1 : 0);
     }
-    st.pfv = pfv; st.phv = phv;
+    st[pv] = v; st[ph] = h;
   }
-  M.foreign = { first: F.dates[0] || null, last: F.dates.at(-1) || null, days: F.dates.length };
-  return M;
+  return { first: F.dates[0] || null, last: F.dates.at(-1) || null, days: F.dates.length };
 }
+export function attachForeign(M, F) { M.foreign = attachNet(M, F, 'pfv', 'phv'); return M; }
+// 投信買賣超（scripts/build-data.mjs 另存的 trust.json.gz，格式和外資相同）
+export function attachTrust(M, T) { M.trust = attachNet(M, T, 'ptv', 'pthv'); return M; }
 // 外資近 k 日買賣超金額 ÷ 同期成交金額；k 天裡缺資料超過 2 天就算不出來（排名時排最後）
-function foreignRatio(st, i, k = 20) {
-  if (!st.pfv || i + 1 < k || st.phv[i + 1] - st.phv[i + 1 - k] < k - 2) return NaN;
+function netRatio(st, i, pv, ph, k = 20) {
+  const v = st[pv], h = st[ph];
+  if (!v || i + 1 < k || h[i + 1] - h[i + 1 - k] < k - 2) return NaN;
   const m = st.pmny[i + 1] - st.pmny[i + 1 - k];
-  return m > 0 ? (st.pfv[i + 1] - st.pfv[i + 1 - k]) / m : NaN;
+  return m > 0 ? (v[i + 1] - v[i + 1 - k]) / m : NaN;
 }
+const foreignRatio = (st, i, k = 20) => netRatio(st, i, 'pfv', 'phv', k);
+const trustRatio = (st, i, k = 20) => netRatio(st, i, 'ptv', 'pthv', k);
 
 // 月營收（scripts/build-data.mjs 另存的 revenue.json.gz）：每檔一列月營收（千元，0＝沒有資料），和 months 對齊
 export function attachRevenue(M, R) {
@@ -138,6 +147,22 @@ function revInfo(M, st, t) {
   let s3 = 0, s12 = 0, hi = 0;
   for (let j = 0; j < 12; j++) { const v = st.rev[k - j]; if (!(v > 0)) return null; if (j < 3) s3 += v; s12 += v; if (v > hi) hi = v; }
   return { month, r3: s3 / 3, r12: s12 / 12, last: st.rev[k], high12: st.rev[k] >= hi };
+}
+// 營收驚喜：上個月營收年增率比之前 12 個月的年增率平均高多少，再除以它們的標準差（至少 5%）；要有近 25 個月營收，不夠就算不出來
+function revSue(M, st, t) {
+  if (!M.revenue || !st.rev) return NaN;
+  const k = M.revenue.idx.get(ymAdd(M.cal[t].slice(0, 7), -1));
+  if (k == null || k < 24) return NaN;
+  const y = [];
+  for (let j = 0; j <= 12; j++) { const a = st.rev[k - j], b = st.rev[k - j - 12]; if (!(a > 0 && b > 0)) return NaN; y.push(a / b - 1); }
+  const base = y.slice(1), m = base.reduce((x, v) => x + v, 0) / base.length, sd = Math.sqrt(base.reduce((x, v) => x + (v - m) ** 2, 0) / base.length);
+  return (y[0] - m) / Math.max(sd, 0.05);
+}
+// 百分位（0～1，大的好），算不出來的給 0.5
+function pctRank(rows, key, out) {
+  const ok = rows.map((r, k) => k).filter(k => Number.isFinite(rows[k][key])).sort((a, b) => rows[a][key] - rows[b][key]), n = ok.length;
+  for (const r of rows) r[out] = 0.5;
+  ok.forEach((k, j) => { rows[k][out] = n > 1 ? j / (n - 1) : 0.5; });
 }
 // 每月 D 日以後的第一個交易日
 function isRevDay(cal, t, D) {
@@ -172,7 +197,12 @@ function revRank(M, P, t) {
     if (!r || !(r.r3 > r.r12)) continue;
     out.push({ st, i, v: s / k, r });
   }
-  return out.sort((a, b) => b.v - a.v);
+  if (P.revRankBy === 'ret') return out.sort((a, b) => b.v - a.v);
+  // 漲幅百分位＋營收驚喜（或投信買超）百分位，在符合條件的股票之間排
+  for (const c of out) c.x = P.revRankBy === 'sue' ? revSue(M, c.st, t) : trustRatio(c.st, c.i);
+  pctRank(out, 'v', 'pv'); pctRank(out, 'x', 'px');
+  for (const c of out) c.score = c.pv + c.px;
+  return out.sort((a, b) => b.score - a.score);
 }
 
 /* ---------- 共用小工具 ---------- */
