@@ -1,10 +1,10 @@
 {
- "at": "2026-12-29T14:28:59.849Z",
+ "at": "2026-12-29T14:38:56.644Z",
  "ok": true,
- "event": "push",
- "dataDate": "2026-12-24",
- "processed": [],
- "notes": [
-  "資料到 2026-12-24，沒有新的交易日"
- ]
+ "event": "workflow_run",
+ "dataDate": "2026-12-29",
+ "processed": [
+  "2026-12-29"
+ ],
+ "notes": []
 }

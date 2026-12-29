@@ -15,8 +15,8 @@
  "createdAt": "2026-12-29T14:29:05.673Z",
  "initDate": "2026-12-24",
  "startDate": "2026-12-28",
- "lastDate": "2026-12-24",
- "updated": "2026-12-29T14:29:11.234Z",
+ "lastDate": "2026-12-29",
+ "updated": "2026-12-29T14:39:38.104Z",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -43,16 +43,48 @@
    "strongCash": 1000000,
    "held": 0,
    "e50": 89.25
+  },
+  {
+   "date": "2026-12-28",
+   "etf": 0,
+   "strong": 1000000,
+   "total": 1000000,
+   "etfCash": 0,
+   "strongCash": 1000000,
+   "held": 0,
+   "e50": 88.849998
+  },
+  {
+   "date": "2026-12-29",
+   "etf": 0,
+   "strong": 1000000,
+   "total": 1000000,
+   "etfCash": 0,
+   "strongCash": 1000000,
+   "held": 0,
+   "e50": 90.800003
   }
  ],
  "runs": [],
  "backtest": {
-  "asOf": "2026-12-24",
+  "asOf": "2026-12-29",
   "initDate": "2026-12-24",
   "startDate": "2026-12-28",
   "daily": [
    {
     "date": "2026-12-24",
+    "etf": 0,
+    "strong": 1000000,
+    "total": 1000000
+   },
+   {
+    "date": "2026-12-28",
+    "etf": 0,
+    "strong": 1000000,
+    "total": 1000000
+   },
+   {
+    "date": "2026-12-29",
     "etf": 0,
     "strong": 1000000,
     "total": 1000000
@@ -71,7 +103,7 @@
    "started": true,
    "initDate": "2026-12-24",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-24",
+   "lastDate": "2026-12-29",
    "paper": 250000,
    "backtest": null,
    "holdings": 0,
@@ -84,7 +116,7 @@
    "started": true,
    "initDate": "2026-12-24",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-24",
+   "lastDate": "2026-12-29",
    "paper": 250000,
    "backtest": null,
    "holdings": 0,
@@ -110,17 +142,17 @@
    "started": true,
    "initDate": "2026-12-24",
    "startDate": "2026-12-28",
-   "lastDate": "2026-12-24",
+   "lastDate": "2026-12-29",
    "paper": 250000,
-   "backtest": null,
+   "backtest": 250000,
    "holdings": 0,
    "pending": 0
   }
  ],
  "summary": {
-  "asOf": "2026-12-24",
-  "dataDate": "2026-12-24",
-  "nextDay": "2026-12-28",
+  "asOf": "2026-12-29",
+  "dataDate": "2026-12-29",
+  "nextDay": "2026-12-30",
   "start": {
    "etf": 0,
    "strong": 1000000,
@@ -147,7 +179,14 @@
   },
   "late": 0,
   "unfilled": 0,
-  "match": null,
+  "match": {
+   "backtestBuys": 0,
+   "paperBuys": 0,
+   "same": 0,
+   "onlyBacktest": [],
+   "onlyPaper": [],
+   "nextSame": true
+  },
   "holdings": [],
   "etf": {
    "shares": 0,

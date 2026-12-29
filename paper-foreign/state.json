@@ -15,7 +15,7 @@
  "createdAt": "2026-12-27T12:46:12.783Z",
  "initDate": "2026-12-24",
  "startDate": "2026-12-28",
- "lastDate": "2026-12-28",
+ "lastDate": "2026-12-29",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -56,7 +56,18 @@
    "total": 200000,
    "etfCash": 0,
    "strongCash": 200000,
-   "held": 0
+   "held": 0,
+   "e50": 88.849998
+  },
+  {
+   "date": "2026-12-29",
+   "etf": 0,
+   "strong": 200000,
+   "total": 200000,
+   "etfCash": 0,
+   "strongCash": 200000,
+   "held": 0,
+   "e50": 90.800003
   }
  ],
  "runs": [
@@ -197,13 +208,56 @@
    "notes": [
     "資料到 2026-12-24，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-29T14:38:53.834Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-29",
+   "processed": [
+    "2026-12-29"
+   ],
+   "notes": [
+    "外資買賣超還沒有 2026-12-29，那天的排名少算一天",
+    "2026-12-29 加權指數在季線下，強勢股只賣不買"
+   ]
   }
  ],
- "backtest": null,
+ "backtest": {
+  "asOf": "2026-12-29",
+  "initDate": "2026-12-24",
+  "startDate": "2026-12-28",
+  "daily": [
+   {
+    "date": "2026-12-24",
+    "etf": 0,
+    "strong": 200000,
+    "total": 200000
+   },
+   {
+    "date": "2026-12-28",
+    "etf": 0,
+    "strong": 200000,
+    "total": 200000
+   },
+   {
+    "date": "2026-12-29",
+    "etf": 0,
+    "strong": 200000,
+    "total": 200000
+   }
+  ],
+  "trades": [],
+  "next": {
+   "sells": [],
+   "buys": []
+  },
+  "etfSwitches": [],
+  "assumptions": "回測引擎重跑同一段期間：強勢股中午價＝開盤與收盤的中間價、可買小數股；0050 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息"
+ },
  "summary": {
-  "asOf": "2026-12-28",
-  "dataDate": "2026-12-24",
-  "nextDay": "2026-12-29",
+  "asOf": "2026-12-29",
+  "dataDate": "2026-12-29",
+  "nextDay": "2026-12-30",
   "start": {
    "etf": 0,
    "strong": 200000,
@@ -214,7 +268,11 @@
    "strong": 200000,
    "total": 200000
   },
-  "backtest": null,
+  "backtest": {
+   "etf": 0,
+   "strong": 200000,
+   "total": 200000
+  },
   "slippage": {
    "count": 0,
    "avgPct": null,
@@ -226,7 +284,14 @@
   },
   "late": 0,
   "unfilled": 0,
-  "match": null,
+  "match": {
+   "backtestBuys": 0,
+   "paperBuys": 0,
+   "same": 0,
+   "onlyBacktest": [],
+   "onlyPaper": [],
+   "nextSame": true
+  },
   "holdings": [],
   "etf": {
    "shares": 0,
@@ -243,5 +308,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-29T14:28:57.880Z"
+ "updated": "2026-12-29T14:38:53.834Z"
 }
