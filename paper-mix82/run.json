@@ -1,11 +1,10 @@
 {
- "at": "2026-12-29T16:28:20.170Z",
- "ok": false,
- "event": "workflow_run",
- "error": "Cannot read properties of null (reading 'toLocaleString')",
- "stack": [
-  "TypeError: Cannot read properties of null (reading 'toLocaleString')",
-  "    at main (file:///home/runner/work/tw-backtest/tw-backtest/scripts/paper.mjs:737:186)",
-  "    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)"
+ "at": "2026-12-29T16:37:37.507Z",
+ "ok": true,
+ "waiting": true,
+ "event": "push",
+ "dataDate": "2026-12-28",
+ "notes": [
+  "回測網站的資料只到 2026-12-28，比紀錄的 2026-12-29 還舊（資料來源暫時少了一天），這次不更新紀錄，等下一次資料更新再接著記"
  ]
 }
