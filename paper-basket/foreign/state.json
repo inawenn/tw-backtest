@@ -66,8 +66,7 @@
    "total": 250000,
    "etfCash": 0,
    "strongCash": 250000,
-   "held": 0,
-   "e50": 90.800003
+   "held": 0
   }
  ],
  "runs": [
@@ -104,6 +103,15 @@
     "外資買賣超 2026-12-29 直接向證交所、櫃買中心補抓",
     "資料到 2026-12-29，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-29T16:28:29.354Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-28",
+   "processed": [],
+   "notes": [
+    "資料到 2026-12-28，沒有新的交易日"
+   ]
   }
  ],
  "backtest": {
@@ -126,8 +134,8 @@
    {
     "date": "2026-12-29",
     "etf": 0,
-    "strong": 250000,
-    "total": 250000
+    "strong": null,
+    "total": null
    }
   ],
   "trades": [],
@@ -140,7 +148,7 @@
  },
  "summary": {
   "asOf": "2026-12-29",
-  "dataDate": "2026-12-29",
+  "dataDate": "2026-12-28",
   "nextDay": "2026-12-30",
   "start": {
    "etf": 0,
@@ -154,8 +162,8 @@
   },
   "backtest": {
    "etf": 0,
-   "strong": 250000,
-   "total": 250000
+   "strong": null,
+   "total": null
   },
   "slippage": {
    "count": 0,
@@ -192,5 +200,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-29T16:19:39.469Z"
+ "updated": "2026-12-29T16:28:29.354Z"
 }

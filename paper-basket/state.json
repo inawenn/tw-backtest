@@ -15,8 +15,8 @@
  "createdAt": "2026-12-29T14:29:05.673Z",
  "initDate": "2026-12-24",
  "startDate": "2026-12-28",
- "lastDate": "2026-12-29",
- "updated": "2026-12-29T16:19:39.554Z",
+ "lastDate": "2026-12-28",
+ "updated": "2026-12-29T16:28:29.434Z",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -53,21 +53,11 @@
    "strongCash": 1000000,
    "held": 0,
    "e50": 88.849998
-  },
-  {
-   "date": "2026-12-29",
-   "etf": 0,
-   "strong": 1000000,
-   "total": 1000000,
-   "etfCash": 0,
-   "strongCash": 1000000,
-   "held": 0,
-   "e50": 90.800003
   }
  ],
  "runs": [],
  "backtest": {
-  "asOf": "2026-12-29",
+  "asOf": "2026-12-28",
   "initDate": "2026-12-24",
   "startDate": "2026-12-28",
   "daily": [
@@ -79,12 +69,6 @@
    },
    {
     "date": "2026-12-28",
-    "etf": 0,
-    "strong": 1000000,
-    "total": 1000000
-   },
-   {
-    "date": "2026-12-29",
     "etf": 0,
     "strong": 1000000,
     "total": 1000000
@@ -126,10 +110,10 @@
    "key": "revtru",
    "label": "營收動能＋投信買超",
    "capital": 250000,
-   "started": false,
-   "initDate": null,
-   "startDate": null,
-   "lastDate": null,
+   "started": true,
+   "initDate": "2026-12-28",
+   "startDate": "2027-01-12",
+   "lastDate": "2026-12-28",
    "paper": 250000,
    "backtest": null,
    "holdings": 0,
@@ -144,15 +128,15 @@
    "startDate": "2026-12-28",
    "lastDate": "2026-12-29",
    "paper": 250000,
-   "backtest": 250000,
+   "backtest": null,
    "holdings": 0,
    "pending": 0
   }
  ],
  "summary": {
-  "asOf": "2026-12-29",
-  "dataDate": "2026-12-29",
-  "nextDay": "2026-12-30",
+  "asOf": "2026-12-28",
+  "dataDate": "2026-12-28",
+  "nextDay": "2026-12-29",
   "start": {
    "etf": 0,
    "strong": 1000000,

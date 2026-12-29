@@ -1,10 +1,11 @@
 {
- "at": "2026-12-29T16:19:21.993Z",
- "ok": true,
- "event": "push",
- "dataDate": "2026-12-29",
- "processed": [],
- "notes": [
-  "資料到 2026-12-29，沒有新的交易日"
+ "at": "2026-12-29T16:28:20.170Z",
+ "ok": false,
+ "event": "workflow_run",
+ "error": "Cannot read properties of null (reading 'toLocaleString')",
+ "stack": [
+  "TypeError: Cannot read properties of null (reading 'toLocaleString')",
+  "    at main (file:///home/runner/work/tw-backtest/tw-backtest/scripts/paper.mjs:737:186)",
+  "    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)"
  ]
 }

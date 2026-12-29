@@ -13,10 +13,10 @@
   "etf": "大盤開關（0050＋60 日季線，每週看一次）"
  },
  "createdAt": "2026-12-29T16:19:41.095Z",
- "initDate": "2026-12-29",
+ "initDate": "2026-12-28",
  "startDate": "2026-12-30",
- "lastDate": "2026-12-29",
- "updated": "2026-12-29T16:20:01.365Z",
+ "lastDate": "2026-12-28",
+ "updated": "2026-12-29T16:28:38.102Z",
  "etfStart": "2026-12-30",
  "etf": {
   "cash": 500000,
@@ -41,14 +41,14 @@
  "events": [],
  "daily": [
   {
-   "date": "2026-12-29",
+   "date": "2026-12-28",
    "etf": 500000,
    "strong": 500000,
    "total": 1000000,
    "etfCash": 500000,
    "strongCash": 500000,
    "held": 0,
-   "e50": 90.800003
+   "e50": 88.849998
   }
  ],
  "runs": [],
@@ -84,10 +84,10 @@
    "key": "revtru",
    "label": "營收動能＋投信買超",
    "capital": 125000,
-   "started": false,
-   "initDate": null,
-   "startDate": null,
-   "lastDate": null,
+   "started": true,
+   "initDate": "2026-12-28",
+   "startDate": "2027-01-12",
+   "lastDate": "2026-12-28",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -108,9 +108,9 @@
   }
  ],
  "summary": {
-  "asOf": "2026-12-29",
-  "dataDate": "2026-12-29",
-  "nextDay": "2026-12-30",
+  "asOf": "2026-12-28",
+  "dataDate": "2026-12-28",
+  "nextDay": "2026-12-29",
   "start": {
    "etf": 500000,
    "strong": 500000,
