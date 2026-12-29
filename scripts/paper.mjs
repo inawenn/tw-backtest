@@ -672,6 +672,15 @@ async function main() {
   const ctx = makeCtx(M, closed, now);
   ctx.notes.push(...notes);
   let state = readJson('state.json', null), processed = [];
+  // 回測網站的資料比紀錄還舊（例如台北半夜重建時 Yahoo 暫時把前一天的加權指數給成空值，那天就掉出交易日曆）：
+  // 不動紀錄，等下一次資料更新再接著記；否則回測同期會在紀錄的最後一天算不出來
+  if (state && meta.lastDate < state.lastDate) {
+    const lines = [`回測網站的資料只到 ${meta.lastDate}，比紀錄的 ${state.lastDate} 還舊（資料來源暫時少了一天），這次不更新紀錄，等下一次資料更新再接著記`, ...ctx.notes];
+    writeJson('run.json', { at: ctx.runAt, ok: true, waiting: true, event: EVENT, dataDate: meta.lastDate, notes: lines });
+    console.log(lines.join('\n'));
+    stepSummary(lines);
+    return;
+  }
   if (FOREIGN) {
     const f = M.foreign;
     // 還沒開始記錄時，外資資料要先有最近 20 個交易日才開始；開始之後讀不到就是錯誤
