@@ -169,24 +169,37 @@ console.log(`[整理] 交易日 ${N} 天（${cal[0]} → ${cal[N - 1]}）`);
 
 // 0050（和模擬下單用的 00631L）補洞：Yahoo 偶爾整天給空值（例如 2026-12-21，證交所那天有成交），改向證交所補那個月（每月一次請求，新的月份先補，每次最多 6 個月）。
 // 還原價＝證交所收盤 × 前後交易日的還原因子；前後因子不同時，用證交所的漲跌判斷那天是不是除息日。補不到就照舊留空（回測與模擬下單都會沿用前一天）
+// 證交所是當時的實際價格，Yahoo 的價格已經按分割整段調整過（例如 0050 2025 年 1 拆 4、00631L 2026 年 1 拆 22）：
+// 用同一個月裡兩邊都有的前後交易日算出比例 s（平常是 1），把證交所的價格換到 Yahoo 的尺度；候選比例（1 和前後交易日的比例）取和前一天價格接得上的那個
+// （分割常停止交易幾天，證交所那幾天沒有成交，最近的交易日可能在分割的另一邊）
 async function fillEtfGaps(rows, stockNo = '0050') {
   const have = new Set(rows.map(r => r[0])), gaps = cal.filter(d => !have.has(d) && d >= (rows[0]?.[0] || ''));
   if (!gaps.length) return;
+  // 前後交易日只看 Yahoo 原本就有的（rows 補進去的會排在最後，找「前一天」會找錯）
+  const base = rows.slice(), yahoo = new Map(base.map(r => [r[0], r]));
   const months = [...new Set(gaps.map(d => d.slice(0, 7)))].reverse(), filled = [];
   for (const ym of months.slice(0, 6)) {
     try {
       const body = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ym.replace('-', '')}01&stockNo=${stockNo}&response=json`);
+      const num = v => Number(String(v).replace(/[^\d.\-]/g, '')), tw = new Map();
       for (const r of body?.data || []) {
         const m = String(r[0]).match(/^(\d+)\/(\d+)\/(\d+)$/), date = m && `${Number(m[1]) + 1911}-${m[2]}-${m[3]}`;
-        if (!date || have.has(date) || !gaps.includes(date)) continue;
-        const num = v => Number(String(v).replace(/[^\d.\-]/g, '')), o = num(r[3]), c = num(r[6]), chg = num(r[7]), vol = num(r[1]);
-        if (!(c > 0)) continue;
-        const prev = rows.findLast(x => x[0] < date), next = rows.find(x => x[0] > date);
+        if (date) tw.set(date, { o: num(r[3]), c: num(r[6]), chg: num(r[7]), vol: num(r[1]), x: /X/i.test(String(r[7])) });
+      }
+      const both = [...tw.keys()].filter(d => yahoo.has(d) && tw.get(d).c > 0).sort(), ratio = d => (d ? yahoo.get(d)[2] / tw.get(d).c : null);
+      for (const [date, x] of tw) {
+        if (have.has(date) || !gaps.includes(date) || !(x.c > 0)) continue;
+        const prev = base.findLast(y => y[0] < date), next = base.find(y => y[0] > date), ref = (prev || next)?.[2];
+        const cands = [1, ratio(both.filter(d => d < date).at(-1)), ratio(both.find(d => d > date))].filter(v => v > 0);
+        let s = cands.reduce((a, v) => (ref && Math.abs(Math.log(x.c * v / ref)) < Math.abs(Math.log(x.c * a / ref)) ? v : a));
+        const n = Math.round(1 / s);
+        if (Math.abs(s - 1) < 0.005) s = 1; else if (n >= 2 && Math.abs(s * n - 1) < 0.005) s = 1 / n;
+        const c = x.c * s, o = x.o > 0 ? x.o * s : c;
         const fp = prev ? prev[3] / prev[2] : null, fn = next ? next[3] / next[2] : null;
-        const exDay = /X/i.test(String(r[7])) || (prev && Number.isFinite(chg) && Math.abs(c - chg - prev[2]) > 0.011);
+        const exDay = x.x || (prev && Number.isFinite(x.chg) && Math.abs((x.c - x.chg) * s - prev[2]) > 0.011 * s);
         const f = fp != null && fn != null && Math.abs(fp / fn - 1) <= 2e-4 ? fn : exDay ? (fn ?? fp) : (fp ?? fn);
-        rows.push([date, o > 0 ? o : c, c, f != null ? c * f : c, vol > 0 ? vol : 0]);
-        have.add(date); filled.push(date);
+        rows.push([date, o, c, f != null ? c * f : c, x.vol > 0 ? x.vol / s : 0]);
+        have.add(date); filled.push(s === 1 ? date : `${date}（價格 ×${+s.toFixed(4)} 換成分割後的尺度）`);
       }
     } catch (e) {
       console.log(`[${stockNo}] ${ym} 向證交所補資料失敗（${e.message}）`);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>模擬下單紀錄</title>
-<meta name="description" content="強勢股輪動 v3.1、月營收動能與大盤開關的模擬帳戶：每天記下程式會下的單、中午實際價格，並和回測比較。不會真的下單。">
+<meta name="description" content="強勢股輪動 v3.1、月營收動能、個股籃與大盤開關（0050、正2）的模擬帳戶：每天記下程式會下的單、中午實際價格，並和回測比較。不會真的下單。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23257de0'/%3E%3Cpath d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -141,9 +141,9 @@
           <dt>比 0050</dt><dd>同一段期間，這個帳戶的報酬減掉「0050 一直抱著（含股利）」的報酬，單位是百分點。＋2.0 就是多賺 2 個百分點。</dd>
           <dt>最大跌幅</dt><dd>從之前的最高點往下跌，最多跌過幾 %。</dd>
           <dt>照回測應該是（以前叫「回測同期」）</dt><dd>每次更新都用回測程式把同一段期間重跑一次，算出「照規則應該有多少錢」。模擬帳戶用整數股、中午實際價成交、把現金股利入帳；回測可以買小數股、用估計價，所以會慢慢差一點。筆數少的時候差多少都不代表什麼。</dd>
-          <dt>中午價比預期（以前叫「價差」）</dt><dd>個股用 12:00 那一分鐘的實際成交價，和回測假設的「開盤與收盤的中間價」比。＋表示買得比較貴或賣得比較便宜。查不到每分鐘資料時才用估計價，標成「估計」。0050 照通知在開盤成交，和回測一樣，另外列出改成中午下單會差多少。</dd>
+          <dt>中午價比預期（以前叫「價差」）</dt><dd>個股用 12:00 那一分鐘的實際成交價，和回測假設的「開盤與收盤的中間價」比。＋表示買得比較貴或賣得比較便宜。查不到每分鐘資料時才用估計價，標成「估計」。大盤開關的 0050（正2開關的帳戶是正2）照通知在開盤成交，和回測一樣，另外列出改成中午下單會差多少。</dd>
           <dt>事後補記</dt><dd>單子存檔的時間晚於預定成交時間，表示那天的排程沒有準時跑，是之後補上的。真的自動下單時，這種單就會錯過。</dd>
-          <dt>沒有算到的</dt><dd>最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資或配股。</dd>
+          <dt>沒有算到的</dt><dd>最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資退還的現金。分割、減資、配股的股數會跟著 Yahoo 改寫的歷史價格自動換算（不足 1 股的部分折現）。</dd>
           <dt>這頁是什麼</dt><dd>研究工具，不構成投資建議。不會真的下單。</dd>
         </dl>
       </details>
@@ -196,7 +196,8 @@
   const ddTxt = dd => (dd == null ? '—' : dd < 0.0005 ? '0%' : `−${(dd * 100).toFixed(1)}%`);
   const md = d => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '—');
   const tpe = iso => { if (!iso) return '—'; const s = new Date(Date.parse(iso) + 8 * 3600e3).toISOString(); return `${md(s.slice(0, 10))} ${s.slice(11, 16)}`; };
-  const POT = { etf: '0050', strong: '個股' };
+  // 大盤開關那部分現在的狀態：看實際有沒有股數（開關剛改、單還沒成交時，want 和持股會不一樣）
+  const etfNow = (e, name) => (e.shares > 0 ? (e.want ? `持有 ${name}` : `持有 ${name}，下一個交易日開盤賣出`) : e.want ? `是現金，下一個交易日開盤買進 ${name}` : '是現金');
   const STATUS = { pending: '待成交', filled: '成交', unfilled: '沒成交', cancelled: '取消' };
   const table = (el, head, rows) => { el.innerHTML = `<thead><tr>${head.map(h => `<th class="${h[1] || ''}">${h[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`; };
 
@@ -205,6 +206,16 @@
   // rows 依日期排好；取 d 當天或之前最近一筆 key > 0 的值（某天缺價時沿用前一筆）
   const lastAt = (rows, d, key) => { let v = null; for (const r of rows) { if (r.date > d) break; if (r[key] > 0) v = r[key]; } return v; };
   const started = () => ORDER.filter(a => ALL[a]?.daily?.length);
+  // 交易日（休市表和模擬下單用的同一份 holidays.json；讀不到就只排除週末）：台北 19:00 以後要記到當天，之前記到前一個交易日
+  let CLOSED = new Set();
+  const addD = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const isTD = d => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w >= 1 && w <= 5 && !CLOSED.has(d); };
+  function expectDay() {
+    const s = new Date(Date.now() + 8 * 3600e3).toISOString(), today = s.slice(0, 10);
+    if (isTD(today) && s.slice(11, 16) >= '19:00') return today;
+    let d = addD(today, -1); while (!isTD(d)) d = addD(d, -1); return d;
+  }
+  const tradingDaysAfter = (from, to) => { let n = 0; for (let d = addD(from, 1); d <= to; d = addD(d, 1)) if (isTD(d)) n++; return n; };
 
   async function getState(a) {
     const r = await fetch(`${rawOf(a)}state.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -253,9 +264,12 @@
       : `${same ? `${K} 個帳戶和 0050 都還差不多` : `${K} 個帳戶有 ${W} 個贏 0050`}${more}；${worst && ST[worst].dd >= 0.0005 ? `跌最多的是「${SHORT[worst]}」${ddTxt(ST[worst].dd)}` : '目前都還沒跌過'}。`;
     const subs = [nextStep(st)];
     if (DAYS < 60) subs.push(`從 ${md(C)} 收盤起才 ${DAYS} 個交易日，還太早下結論，三個月後看下面的「三個月後怎麼判斷」。`);
-    if ((Date.now() - Date.parse(upd)) / 36e5 > 80) subs.push('<b>已經超過 3 天沒有更新，可能是 GitHub 的排程沒有跑。</b>');
+    // 兩種停擺都要提醒：排程沒跑（超過 3 天沒有執行），或排程有跑但紀錄沒往前（資料來源停了，每次都是「沒有新的交易日」）
+    const stale = (Date.now() - Date.parse(upd)) / 36e5 > 80, exp = expectDay(), lag = tradingDaysAfter(END, exp);
+    if (stale) subs.push('<b>已經超過 3 天沒有更新，可能是 GitHub 的排程沒有跑。</b>');
+    else if (lag >= 2) subs.push(`<b>紀錄只到 ${md(END)}，應該要到 ${md(exp)}（落後 ${lag} 個交易日），可能是資料來源停了；每日自檢會寄信。</b>`);
     $('summary').innerHTML = `${esc(big)}${subs.map(t => `<span class="sub">${t}</span>`).join('')}`;
-    $('summary').classList.toggle('warn', (Date.now() - Date.parse(upd)) / 36e5 > 80);
+    $('summary').classList.toggle('warn', stale || lag >= 2);
 
     // 總覽
     const row = a => {
@@ -292,7 +306,7 @@
       out.push(`下次月營收換股：${Number(nm.slice(5, 7))}/11 以後第一個交易日收盤排單，隔天中午成交。`);
     }
     const g = st.map(a => ALL[a]).find(S => S.summary.start.etf);
-    if (g) out.push(`大盤開關（0050、正2 部分）目前${g.summary.etf.want ? '持有' : '是現金（加權指數在季線下）'}。`);
+    if (g) out.push(`大盤開關（0050、正2 部分）${g.summary.etf.want ? '加權指數在季線上' : '加權指數在季線下'}，目前${etfNow(g.summary.etf, 'ETF')}。`);
     return out.join('');
   }
 
@@ -309,14 +323,16 @@
       if (!ALL[a]) return `<tr data-a="${a}"><td class="l">${name}</td><td colspan="3" class="wait">還沒開始</td></tr>`;
       const S = ALL[a], s = S.summary, b = btTotal(S), st = ST[a];
       const gap = b == null ? null : Math.abs(s.paper.total - b) / s.start.total;
-      const rule = gap == null ? '<td class="wait" title="第一筆成交以後才能比">—</td>' : gap < 0.02 ? '<td class="ok">✓</td>' : `<td class="no">差 ${(gap * 100).toFixed(1)}%</td>`;
+      // 中午漲停買不到的單：實盤會遇到、回測只把整天鎖漲停算買不到，差距多半從這裡來，不是程式沒照規則
+      const lim = S.orders.filter(o => o.status === 'unfilled' && /漲停/.test(o.note || '')).length;
+      const rule = gap == null ? '<td class="wait" title="第一筆成交以後才能比">—</td>' : gap < 0.02 ? '<td class="ok">✓</td>' : `<td class="no">差 ${(gap * 100).toFixed(1)}%${lim ? `<small>漲停買不到 ${lim} 筆</small>` : ''}</td>`;
       const ddOk = st.dd * 100 <= REFDD[a] ? '<td class="ok">✓</td>' : `<td class="no" title="目前最大跌幅 ${ddTxt(st.dd)}">超過 ${REFDD[a]}%</td>`;
       const win = st.x == null ? '<td class="wait">—</td>' : beat(st) ? '<td class="ok">✓</td>' : r1(st.x) === 0 ? '<td class="wait">一樣</td>' : '<td class="no">✗</td>';
       return `<tr data-a="${a}"><td class="l">${name}</td>${rule}${ddOk}${win}</tr>`;
     });
     table($('judge'), [['帳戶', 'l'], ['照規則跑'], ['跌幅正常'], ['贏 0050']], rows);
     $('judge').classList.toggle('dim', early);
-    $('judgeNote').textContent = '照規則跑＝模擬帳戶和「照回測應該是」差不到起始資金的 2%（第一筆成交以前是 —）；跌幅正常＝上面總覽的最大跌幅，沒超過研究裡的回測最大跌幅（寫在每個帳戶的規則裡）；贏 0050＝上面總覽的「比 0050」大於 0。三格都 ✓ 才算「十分成功」的候選；真的要拿來下單，還要先做小金額階段（金額上限、停止開關、不重複下單、手機通知）。';
+    $('judgeNote').textContent = '照規則跑＝模擬帳戶和「照回測應該是」差不到起始資金的 2%（第一筆成交以前是 —）。差超過 2% 時先看有沒有「漲停買不到」：中午在漲停價買不到是實盤會遇到的事，回測只把整天鎖漲停算買不到，這種差距不是程式出錯，要看的是交易比對裡有沒有其他不一樣的單；跌幅正常＝上面總覽的最大跌幅，沒超過研究裡的回測最大跌幅（寫在每個帳戶的規則裡）；贏 0050＝上面總覽的「比 0050」大於 0。三格都 ✓ 才算「十分成功」的候選；真的要拿來下單，還要先做小金額階段（金額上限、停止開關、不重複下單、手機通知）。';
   }
 
   // 一張圖畫一組帳戶：同一天（C）收盤＝100
@@ -438,7 +454,7 @@
     $('dTop').hidden = $('dMore').hidden = !S; $('dEmpty').hidden = !!S;
     if (!S) {
       const run = RUNS[a];
-      $('dEmpty').textContent = `${NAMES[a]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : '第一次執行完成後才會出現。'}`;
+      $('dEmpty').textContent = `${NAMES[a]}還沒開始記錄。${run?.error || run?.notes?.[0] ? `最近一次（${tpe(run.at)}）${run.error ? '失敗' : ''}：${run.error || run.notes[0]}` : '第一次執行完成後才會出現。'}`;
       return;
     }
     render(S); health(S);
@@ -447,7 +463,7 @@
   function render(S) {
     const s = S.summary, start = s.start.total, pend = S.orders.filter(o => o.status === 'pending');
     // 大盤開關抱的 ETF：一般是 0050，正2開關的帳戶是 00631L（state 的 config.etf）
-    const EF = S.config?.etf || { id: '0050', name: '元大台灣50', short: '0050' };
+    const EF = S.config?.etf || { id: '0050', name: '元大台灣50', short: '0050' }, potName = o => (o.pot === 'etf' ? `${EF.short} 大盤開關` : '個股');
     $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/${DIRS[ACCT]}/orders.csv`;
 
     // 下一個交易日要做什麼
@@ -458,13 +474,13 @@
       head = `<b>下一個交易日（${md(s.nextDay)}）：${[sells && `賣 ${sells} 檔`, buys && `買 ${buys} 檔`].filter(Boolean).join('、')}</b>`;
     } else head = `<b>下一個交易日（${md(s.nextDay)}）不用動作。</b>`;
     if (S.lastDate < S.startDate || S.daily.length < 2) sub.push(S.etfStart && S.etfStart < S.startDate ? `${EF.short} 部分 ${md(S.etfStart)} 開盤開始，個股部分 ${md(S.startDate)} 第一次換股` : `${md(S.startDate)} 開始第一筆模擬成交`);
-    if (s.start.etf) sub.push(`${EF.short} 部分目前${s.etf.want ? '持有' : '是現金'}${g ? `（${md(g.date)} 加權指數 ${px(g.close)}、季線 ${px(g.ma)}）` : ''}，每週最後一個交易日收盤再看一次`);
+    if (s.start.etf) sub.push(`${EF.short} 部分目前${etfNow(s.etf, EF.short)}${g ? `（${md(g.date)} 加權指數 ${px(g.close)}、季線 ${px(g.ma)}）` : ''}，每週最後一個交易日收盤再看一次`);
     $('nextHead').innerHTML = `${head}<br><span class="muted" style="font-size:13.5px">${sub.join('；')}。</span>`;
     if (!pend.length) $('next').innerHTML = '';
     else {
       const key = o => `${o.execDate}${o.when === 'open' ? '09' : '12'}${o.side === 'sell' ? 0 : 1}${o.id}`;
       const rows = pend.sort((a, b) => (key(a) < key(b) ? -1 : 1)).map(o => `<tr>
-        <td class="l">${md(o.execDate)} ${o.when === 'open' ? '開盤' : '12:00'}</td><td class="l">${o.sleeve ? esc(o.sleeve) : POT[o.pot]}</td>
+        <td class="l">${md(o.execDate)} ${o.when === 'open' ? '開盤' : '12:00'}</td><td class="l">${o.sleeve ? esc(o.sleeve) : potName(o)}</td>
         <td class="l ${o.side === 'buy' ? 'up' : 'down'}">${o.side === 'buy' ? '買' : '賣'}</td><td class="l">${esc(o.name)} ${esc(o.id)}</td>
         <td>${o.side === 'buy' ? `約 ${n0(o.planShares)} 股（${n0(o.budget)} 元）` : `${n0(o.shares ?? o.planShares)} 股`}</td>
         <td>${px(o.prevClose)}</td><td class="wrap">${esc(o.why)}</td><td class="l">${tpe(o.createdAt)}${o.late ? '<span class="tag bad">事後補記</span>' : ''}</td></tr>`);
@@ -478,7 +494,7 @@
     for (const h of s.holdings) hold.push(`<tr><td class="l">${esc(h.name)} ${esc(h.id)}${h.sleeve ? `<span class="tag">${esc(h.sleeve)}</span>` : ''}</td><td>${n0(h.shares)}</td><td>${md(h.buyDate)}</td><td>${px(h.buyPx)}</td><td>${px(h.lastPx)}</td><td>${n0(h.value)}</td><td class="${cls(h.retPct)}">${sp(h.retPct)}</td><td class="l">停損價 ${px(h.stopPx)}${h.selling ? '<span class="tag bad">明天賣</span>' : ''}</td></tr>`);
     $('holdSum').textContent = hold.length ? `目前持有（${hold.length} 檔）` : '目前持有（全是現金）';
     $('holdings').innerHTML = (hold.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>股數</th><th>買進日</th><th>買價</th><th>收盤</th><th>市值</th><th>報酬（含成本）</th><th class="l">備註</th></tr></thead><tbody>${hold.join('')}</tbody></table></div>` : '<p class="empty">目前全是現金。</p>')
-      + (s.start.etf ? `<p class="empty">現金：${EF.short} 部分 ${n0(s.etf.cash)} 元，個股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關目前是「${s.etf.want ? `持有 ${EF.short}` : '保留現金'}」。</p>`
+      + (s.start.etf ? `<p class="empty">現金：${EF.short} 部分 ${n0(s.etf.cash)} 元，個股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關部分目前${etfNow(s.etf, EF.short)}。</p>`
         : `<p class="empty">現金 ${n0(S.daily.at(-1).strongCash)} 元。</p>`);
 
     // 程式有沒有照規則跑
@@ -520,7 +536,7 @@
 
     // 每一張單
     const orows = S.orders.slice().reverse().map(o => `<tr>
-      <td class="l">${md(o.execDate)} ${o.when === 'open' ? '開盤' : '12:00'}</td><td class="l">${o.sleeve ? esc(o.sleeve) : POT[o.pot]}</td>
+      <td class="l">${md(o.execDate)} ${o.when === 'open' ? '開盤' : '12:00'}</td><td class="l">${o.sleeve ? esc(o.sleeve) : potName(o)}</td>
       <td class="l ${o.side === 'buy' ? 'up' : 'down'}">${o.side === 'buy' ? '買' : '賣'}</td><td class="l">${esc(o.name)} ${esc(o.id)}</td>
       <td class="l">${STATUS[o.status] || o.status}${o.note ? `<span class="tag">${esc(o.note)}</span>` : ''}</td>
       <td>${o.shares != null ? n0(o.shares) : o.planShares != null ? `約 ${n0(o.planShares)}` : '—'}</td>
@@ -537,7 +553,7 @@
       const paper = new Set(S.orders.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').map(o => `${o.id}@${o.fillDate}`));
       const trs = B.trades.slice().reverse().map(x => `<tr><td class="l">${esc(x.name)} ${esc(x.id)}${x.sleeve ? `<span class="tag">${esc(x.sleeve)}</span>` : ''}</td><td>${md(x.buyDate)}</td><td>${px(x.buyPx)}</td><td>${x.sellDate ? md(x.sellDate) : '—'}</td><td>${x.sellPx != null ? px(x.sellPx) : px(x.lastPx)}</td><td class="${cls(x.retPct)}">${sp(x.retPct)}</td><td class="l">${esc(x.why)}</td><td class="l">${paper.has(`${x.id}@${x.buyDate}`) ? '一樣' : '<b>模擬帳戶沒買</b>'}</td></tr>`);
       const sw = (B.etfSwitches || []).map(w => `${md(w.date)} ${w.action === 'buy' ? '買' : '賣'} ${px(w.px)}`).join('、');
-      $('btTrades').innerHTML = `<p class="empty">照回測從 ${md(B.startDate)} 起買進 ${m.backtestBuys} 次，模擬帳戶買進 ${m.paperBuys} 次，同一天買同一檔 ${m.same} 次${m.onlyPaper.length ? `；回測沒有、模擬帳戶有：${m.onlyPaper.map(esc).join('、')}` : ''}。0050：${sw || '這段期間沒有換手'}。</p>`
+      $('btTrades').innerHTML = `<p class="empty">照回測從 ${md(B.startDate)} 起買進 ${m.backtestBuys} 次，模擬帳戶買進 ${m.paperBuys} 次，同一天買同一檔 ${m.same} 次${m.onlyPaper.length ? `；回測沒有、模擬帳戶有：${m.onlyPaper.map(esc).join('、')}` : ''}。${s.start.etf ? `${esc(EF.short)} 大盤開關：${sw || '這段期間沒有換手'}。` : ''}</p>`
         + (trs.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>買進</th><th>買價</th><th>賣出</th><th>賣價／現價</th><th>報酬</th><th class="l">結果</th><th class="l">模擬帳戶</th></tr></thead><tbody>${trs.join('')}</tbody></table></div>` : '');
     }
   }
@@ -569,11 +585,12 @@
   window.addEventListener('popstate', () => { detail(acctOf()); trend(); });
   let rz = 0, lastW = 0; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const w = $('trend').clientWidth; if (C && w !== lastW) { lastW = w; trend(); } }, 150); });
 
-  Promise.all(ORDER.map(async a => {
+  const holidays = fetch(`${rawOf('main')}holidays.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(h => { CLOSED = new Set(h?.closed || []); }).catch(() => {});
+  Promise.all([holidays, ...ORDER.map(async a => {
     try { ALL[a] = await getState(a); } catch (e) { ALL[a] = null; RUNS[a] = { notes: [e.message || String(e)] }; return; }
     if (!ALL[a]) RUNS[a] = await getRun(a);
-  })).then(() => {
-    if (!started().length) throw new Error(RUNS[ORDER[0]]?.notes?.[0] || '還沒有紀錄：第一次執行完成後才會出現。');
+  })]).then(() => {
+    if (!started().length) throw new Error(RUNS[ORDER[0]]?.error || RUNS[ORDER[0]]?.notes?.[0] || '還沒有紀錄：第一次執行完成後才會出現。');
     top(); detail(ACCT);
     $('status').hidden = true; $('out').hidden = false; trend();
   }).catch(e => { const st = $('status'); st.classList.remove('busy'); st.classList.add('error'); st.textContent = e.message || String(e); });

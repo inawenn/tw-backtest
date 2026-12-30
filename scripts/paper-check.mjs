@@ -32,7 +32,7 @@ const closed = new Set();
 for (const [dir] of ACCTS) for (const d of readJson(path.join(ROOT, dir, 'holidays.json'))?.closed || []) closed.add(d);
 const isTradingDay = d => weekday(d) >= 1 && weekday(d) <= 5 && !closed.has(d);
 
-const now = nowTaipei();
+const now = nowTaipei(), NOW_MS = Date.parse(`${now.date}T${now.hm}:00+08:00`);
 let expect = isTradingDay(now.date) && now.hm >= CUTOFF ? now.date : null;
 for (let d = addDays(now.date, -1); !expect; d = addDays(d, -1)) if (isTradingDay(d)) expect = d;
 
@@ -65,11 +65,15 @@ async function workflows() {
 const problems = [], behind = [], rows = [];
 function check(dir, name) {
   const S = readJson(path.join(ROOT, dir, 'state.json')), run = readJson(path.join(ROOT, dir, 'run.json'));
-  const note = run?.notes?.[0] ? `（最近一次執行 ${taipei(run.at)}：${run.notes[0].slice(0, 120)}）` : '';
+  // 失敗時原因寫在 run.error，成功或等待時寫在 run.notes
+  const why = run?.error || run?.notes?.[0] || '';
+  const note = why ? `（最近一次執行 ${taipei(run.at)}：${why.slice(0, 120)}）` : '';
   let ok = true;
   if (!S) { problems.push(`${name}：找不到紀錄（${dir}/state.json）${note}`); ok = false; }
   else if (S.lastDate < expect) { behind.push({ name, last: S.lastDate, note }); ok = false; }
-  if (run && run.ok === false) { problems.push(`${name}：最近一次執行（${taipei(run.at)}）失敗：${(run.notes?.[0] || '沒有留下原因').slice(0, 160)}`); ok = false; }
+  if (run && run.ok === false) { problems.push(`${name}：最近一次執行（${taipei(run.at)}）失敗：${(why || '沒有留下原因').slice(0, 160)}`); ok = false; }
+  // 程式自己判斷要人工確認的事（例如持股一天大跌、資料過了 5 個交易日還沒調整分割）：3 天內都提醒
+  for (const a of (S?.alerts || []).filter(a => NOW_MS - Date.parse(a.at) < 3 * 864e5)) { problems.push(`${name}：需要人工確認（${taipei(a.at)}）：${String(a.note).slice(0, 200)}`); ok = false; }
   rows.push([name, dir, S?.lastDate || '—', taipei(S?.updated), ok ? '正常' : '**有問題**']);
 }
 for (const [dir, name] of ACCTS) {
@@ -92,7 +96,7 @@ const head = `模擬下單自檢（台北 ${now.date} ${now.hm}）：應該記�
 const table = ['| 帳戶 | 資料夾 | 紀錄到 | 更新時間（台北） | 結果 |', '|---|---|---|---|---|', ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n');
 const hint = src.site && src.site < expect
   ? `回測網站的資料只到 ${src.site}，比應該的 ${expect} 舊，模擬下單在等資料${src.yahoo && src.yahoo < expect ? '（Yahoo 也還沒有，資料來源晚了，通常隔天會補上）' : '（Yahoo 已經有了，可能是「更新資料並部署網站」沒跑或失敗）'}。`
-  : '如果今天是颱風假之類的臨時休市，這封可以忽略。';
+  : behind.length ? '如果今天是颱風假之類的臨時休市，紀錄落後的那幾行可以忽略。' : '照上面每一行寫的原因處理；沒把握的話把這封信轉給 Claude 看。';
 const summary = [head, '', problems.length ? `**${problems.length} 個問題**：` : '全部正常。', ...problems.map(p => `- ${p}`), ...(problems.length ? ['', hint] : []), '', table].join('\n');
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
 console.log(summary);

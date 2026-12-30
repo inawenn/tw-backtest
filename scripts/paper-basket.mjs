@@ -153,7 +153,8 @@ if (head) fs.writeFileSync(path.join(DIR, 'orders.csv'), '\ufeff' + [`成員,${h
 
 const lines = [
   `${NAME}合計 ${last.total.toLocaleString('en-US')}（起始 ${capital.toLocaleString('en-US')}）${state.summary.backtest ? `；回測同期 ${state.summary.backtest.total.toLocaleString('en-US')}` : ''}，紀錄到 ${lastDate}`,
-  ...etfMembers.map(m => `${m.label}：${m.S ? `${Math.round(m.S.summary.paper.etf).toLocaleString('en-US')}，${m.S.summary.etf.want ? `持有 ${m.etf?.short || '0050'}` : '保留現金'}` : '還沒開始'}`),
+  // 看實際股數：開關剛改、單還沒成交時，want 和持股不一樣
+  ...etfMembers.map(m => { const e = m.S?.etf, nm = m.etf?.short || '0050'; return `${m.label}：${e ? `${Math.round(m.S.summary.paper.etf).toLocaleString('en-US')}，${e.shares > 0 ? `持有 ${nm}${e.want ? '' : '（下一個交易日開盤賣出）'}` : e.want ? `現金（下一個交易日開盤買進 ${nm}）` : '保留現金'}` : '還沒開始'}`; }),
   ...state.sleeves.map(x => `${x.label}：${x.started ? `${Math.round(x.paper).toLocaleString('en-US')}，持有 ${x.holdings} 檔，待成交 ${x.pending} 張` : '還沒開始'}`),
   ...notes,
 ];

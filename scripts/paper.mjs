@@ -1,6 +1,6 @@
 // 模擬下單紀錄：每個交易日收盤後在 GitHub Actions 上跑（不在個人電腦上跑，也不會送出任何真實委託）。
-// 依強勢股輪動 v3.1 與大盤開關（0050）的規則，替一個模擬帳戶排出下一個交易日要下的單，
-// 隔天收盤後用 Yahoo 每分鐘資料記下 12:00 的實際成交價（0050 用開盤價），並和同一段期間的回測比較。
+// 依 config.json 的策略（預設強勢股輪動 v3.1；也有外資排名、月營收動能）與大盤開關（0050，或 config 指定的 ETF）的規則，
+// 替一個模擬帳戶排出下一個交易日要下的單，隔天收盤後用 Yahoo 每分鐘資料記下 12:00 的實際成交價（大盤開關的 ETF 用開盤價），並和同一段期間的回測比較。
 // 規則、漲跌停判斷與選股都直接用 site/engine.js，和回測網站同一份。
 // 用法：node scripts/paper.mjs（帳戶金額在 paper/config.json；紀錄寫在 paper/）
 //       PAPER_DIR=paper-foreign node scripts/paper.mjs ——外資排名版（同樣的候選改依外資近 20 日買超比例排名，只有強勢股部分，和 v3.1 並排觀察）
@@ -35,6 +35,8 @@ const FOREIGN = P.rankBy === 'foreign20';
 const REVMOM = P.mode === 'revmom';
 const TRUST = REVMOM && P.revRankBy === 'trust';   // 營收動能＋投信：排名要用投信近 20 日買超
 const LABEL = String(CONFIG0.label || '強勢股輪動 v3.1');
+// 個股那部分的名稱（state 裡一律叫 strong；給人看的 CSV、摘要用這個，月營收的帳戶才不會寫成「強勢股」）
+const STRONG_NAME = REVMOM ? '月營收個股' : FOREIGN ? '外資排名個股' : '強勢股';
 // 大盤開關那部分抱的 ETF：預設 0050；config.json 的 etf 可換成別檔（paper-lev30/lev/ 用 00631L 元大台灣50正2）。
 // 加權指數季線開關、每週判斷、隔天開盤成交都不變，只換抱的東西；網頁的「比 0050」仍用 0050 的含息價（M.bench）
 const ETF = { id: '0050', name: '元大台灣50', short: '0050', ...(CONFIG0.etf && typeof CONFIG0.etf === 'object' ? CONFIG0.etf : {}) };
@@ -408,7 +410,7 @@ function planRevMom(ctx, state, t) {
   const slots = K - S.positions.length + selling.size;
   const budget = strongValue(ctx, state, t) / K;
   top.forEach((c, k) => {
-    if (held.has(c.st.id) || k >= top.length) return;
+    if (held.has(c.st.id)) return;
     if (pendingOf(state, 'strong', 'buy').length >= slots) return;
     addOrder(ctx, state, {
       pot: 'strong', side: 'buy', id: c.st.id, name: c.st.name, market: c.st.market, when: 'noon',
@@ -419,27 +421,138 @@ function planRevMom(ctx, state, t) {
   });
   ctx.notes.push(`${date} 換股（用 ${need} 營收）：前 ${K} 名 ${top.map(c => `${c.st.id} ${c.st.name}`).join('、') || '（沒有股票符合）'}`);
 }
+// 停損價：買價 −stopPct%（v3.1 15%、月營收動能 10%）與 60 日線取高者（月營收動能不看均線），用還原價判斷（除息不會誤觸）
+function exitCheck(ctx, p, t) {
+  const st = ctx.byId.get(p.id), i = st ? st.cal[t] : -1, b = ctx.dateIdx.get(p.buyDate), ib = st && b != null ? st.cal[b] : -1;
+  if (i < 0 || ib < 0) return null;
+  const entry = p.buyPx * st.adj[ib] / st.close[ib], a = st.adj[i], line = REVMOM ? NaN : sma(st.padj, i, P.exitMa), hard = entry * (1 - P.stopPct / 100), k = st.close[i] / a;
+  return {
+    stopPx: r2(Math.max(hard, Number.isFinite(line) ? line : 0) * k), ma60: Number.isFinite(line) ? r2(line * k) : null,
+    why: a <= hard ? 'stop' : Number.isFinite(line) && a < line ? 'ma' : null,
+  };
+}
+const exitWhy = (p, why) => (why === 'stop' ? `收盤 ${p.lastPx} 跌到買價 ${p.buyPx} 的 −${P.stopPct}%` : `收盤 ${p.lastPx} 跌破 60 日線 ${p.ma60}`);
 function checkExits(ctx, state, t) {
   const date = ctx.M.cal[t];
   for (const p of state.strong.positions) {
     const st = ctx.byId.get(p.id), i = st ? st.cal[t] : -1;
     if (i < 0) continue;
     p.lastPx = r2(st.close[i]); p.lastDate = date;
-    const b = ctx.dateIdx.get(p.buyDate), ib = b == null ? -1 : st.cal[b];
-    if (ib < 0) continue;
-    // 停損價：買價 −15% 與 60 日線取高者，用還原價判斷（除息不會誤觸）
-    const entry = p.buyPx * st.adj[ib] / st.close[ib], a = st.adj[i], line = REVMOM ? NaN : sma(st.padj, i, P.exitMa), hard = entry * (1 - P.stopPct / 100), k = st.close[i] / a;
-    p.stopPx = r2(Math.max(hard, Number.isFinite(line) ? line : 0) * k);
-    p.ma60 = Number.isFinite(line) ? r2(line * k) : null;
+    notePx(p, date, stockBar(ctx, p.id));
+    const x = exitCheck(ctx, p, t);
+    if (!x) continue;
+    p.stopPx = x.stopPx; p.ma60 = x.ma60;
     if (pendingOf(state, 'strong', 'sell').some(o => o.id === p.id)) continue;
-    const why = a <= hard ? 'stop' : Number.isFinite(line) && a < line ? 'ma' : null;
-    if (!why) continue;
+    if (!x.why) continue;
     addOrder(ctx, state, {
       pot: 'strong', side: 'sell', id: p.id, name: p.name, market: p.market, when: 'noon',
-      signalDate: date, execDate: nextTradingDay(date, ctx.closed), prevClose: p.lastPx, shares: p.shares, reason: why,
-      why: why === 'stop' ? `收盤 ${p.lastPx} 跌到買價 ${p.buyPx} 的 −${P.stopPct}%` : `收盤 ${p.lastPx} 跌破 60 日線 ${p.ma60}`,
+      signalDate: date, execDate: nextTradingDay(date, ctx.closed), prevClose: p.lastPx, shares: p.shares, reason: x.why, why: exitWhy(p, x.why),
     });
   }
+}
+
+/* ---------- 分割、減資、配股：Yahoo 會把整段歷史價格按比例改寫，持股的股數和買價要跟著調 ---------- */
+// 每檔持股記下買進那天（px0）和最近 PX_KEEP 個交易日（px）的開盤、收盤。每次執行先拿這些價格和這次的資料比：
+// 較早的日子全部變成同一個倍數（差超過 1.5%）、較晚的日子沒變 → 整段歷史被改寫過：股數 ×k（不足 1 股的部分折現）、
+// 買價與停損價 ÷k，總成本不變。其他不一致當成資料修正，不調整（差超過 1.5% 才留紀錄）。
+// Yahoo 晚幾天才改寫時（例如配股，一天只差一成，下面的安全網擋不到），那幾天已經記下的市值一起補正，
+// 用改寫前價格觸發的停損／跌破均線賣單重新判斷。
+const SPLIT_MIN = 0.015, PX_KEEP = 10;   // 記 10 天：Yahoo 晚 9 天以內才改寫，都還找得到是哪天開始
+const stockBar = (ctx, id) => d => { const st = ctx.byId.get(id), t = ctx.dateIdx.get(d), i = st && t != null ? st.cal[t] : -1; return i >= 0 ? [st.open[i], st.close[i]] : null; };
+const etfBar = ctx => d => { const t = ctx.dateIdx.get(d); return t != null && ctx.M.etf.close[t] > 0 ? [ctx.M.etf.open[t], ctx.M.etf.close[t]] : null; };
+const barRec = (bar, d) => { const b = bar(d); return b ? [d, r2(b[0]), r2(b[1])] : null; };
+function notePx(h, d, bar) {
+  const x = barRec(bar, d);
+  if (x) h.px = [...(h.px || []).filter(y => y[0] !== d), x].slice(-PX_KEEP);
+}
+function splitRatio(h, bar) {
+  const seen = new Set(), obs = [];
+  for (const rec of [h.px0, ...(h.px || [])]) {
+    if (!rec || seen.has(rec[0])) continue;
+    seen.add(rec[0]);
+    const b = bar(rec[0]);
+    if (!b) continue;
+    // 容許誤差：兩邊都是四捨五入到 0.01 的價格
+    for (const [old, cur] of [[rec[1], b[0]], [rec[2], b[1]]]) if (old > 0 && cur > 0) obs.push({ d: rec[0], r: old / cur, cur, tol: 0.002 + 0.006 / old + 0.006 / cur });
+  }
+  const changed = obs.filter(o => Math.abs(o.r - 1) > o.tol);
+  if (!changed.length) return null;
+  const same = obs.filter(o => !changed.includes(o)), dev = Math.max(...changed.map(o => Math.abs(o.r - 1)));
+  const ref = changed.reduce((a, o) => (o.cur > a.cur ? o : a)), k0 = ref.r;   // 價格最高的那筆誤差最小
+  const older = same.every(o => changed.every(c => c.d < o.d));
+  const consistent = changed.length >= 2 && changed.every(o => Math.abs(o.r / k0 - 1) <= o.tol + ref.tol);
+  if (!older || !consistent || Math.abs(k0 - 1) <= SPLIT_MIN) return { fix: true, dev, dates: [...new Set(changed.map(o => o.d))] };
+  // 分割、減資多半是整數比（1 拆 4、1 拆 22、2 股併 1）；配股是 1.05、1.1 這類
+  const big = k0 >= 1 ? k0 : 1 / k0, n = Math.round(big);
+  const k = n >= 2 && Math.abs(big / n - 1) < 0.005 ? (k0 >= 1 ? n : 1 / n) : Math.round(k0 * 1000) / 1000;
+  return { k, from: same.length ? same.map(o => o.d).sort()[0] : null };
+}
+function adjustSplits(ctx, state) {
+  const holds = [
+    ...state.strong.positions.map(p => ({ h: p, pot: 'strong', id: p.id, name: p.name, bar: stockBar(ctx, p.id) })),
+    ...(state.etf.shares > 0 ? [{ h: state.etf, pot: 'etf', id: ETF.id, name: ETF.name, bar: etfBar(ctx) }] : []),
+  ];
+  for (const { h, pot, id, name, bar } of holds) {
+    const r = splitRatio(h, bar);
+    if (!r) continue;
+    // 之後都和這次的資料比
+    if (h.px0) h.px0 = barRec(bar, h.px0[0]) || h.px0;
+    h.px = (h.px || []).map(x => barRec(bar, x[0]) || x);
+    if (r.fix) {
+      if (r.dev > SPLIT_MIN) ctx.notes.push(`${id} ${name} 之前記下的 ${r.dates.join('、')} 價格和這次的資料差 ${r2(r.dev * 100)}%，看起來是資料修正，不調整股數`);
+      continue;
+    }
+    const k = r.k, before = h.shares, exact = before * k, shares = Math.floor(exact + 1e-6), pot$ = pot === 'strong' ? state.strong : state.etf;
+    const lc = (h.px.at(-1) || h.px0)?.[2] || 0, cashBack = money((exact - shares) * lc), buyOld = h.buyPx;
+    h.shares = shares; h.buyPx = Math.round(h.buyPx / k * 1e4) / 1e4;
+    pot$.cash = r2(pot$.cash + cashBack);
+    if (pot === 'strong') {
+      const b = bar(h.lastDate);
+      h.lastPx = b ? r2(b[1]) : r2(h.lastPx / k);
+      if (h.stopPx) h.stopPx = r2(h.stopPx / k);
+      if (h.ma60) h.ma60 = r2(h.ma60 / k);
+    }
+    for (const o of pendingOf(state, pot).filter(o => o.id === id)) {
+      const pre = !r.from || o.signalDate < r.from;
+      if (pre && o.prevClose) o.prevClose = r2(o.prevClose / k);
+      if (o.side === 'sell') { if (o.shares != null) o.shares = shares; if (o.planShares != null) o.planShares = shares; }
+      else if (pre && o.planShares != null) o.planShares = Math.floor(o.planShares * k);
+    }
+    // Yahoo 晚幾天才改寫：那幾天記下的市值補上少算的股數，用改寫前價格觸發的賣單重新判斷
+    if (r.from) {
+      for (const row of state.daily) {
+        const b = row.date >= r.from ? bar(row.date) : null;
+        if (!b) continue;
+        const add = money((shares - before) * b[1] + cashBack);
+        row[pot] += add; row.total += add; row[pot === 'strong' ? 'strongCash' : 'etfCash'] += cashBack;
+      }
+      if (pot === 'strong') {
+        for (const o of pendingOf(state, 'strong', 'sell').filter(o => o.id === id && (o.reason === 'stop' || o.reason === 'ma') && o.signalDate >= r.from)) {
+          const x = exitCheck(ctx, h, ctx.dateIdx.get(o.signalDate));
+          if (x && !x.why) { o.status = 'cancelled'; o.note = '分割調整後重新判斷，沒有跌到停損、也沒跌破均線，取消'; }
+        }
+        const x = exitCheck(ctx, h, ctx.dateIdx.get(h.lastDate) ?? -1);
+        if (x) { h.stopPx = x.stopPx; h.ma60 = x.ma60; }
+      }
+    }
+    const what = k >= 1 ? `每 1 股變 ${+k.toFixed(3)} 股（分割或配股）` : `每 ${+(1 / k).toFixed(3)} 股變 1 股（減資或合併）`;
+    state.events.push({ date: ctx.M.cal[ctx.L], pot, id, name, amount: cashBack, kind: 'split', ratio: k, sharesBefore: before, sharesAfter: shares, note: `歷史價格整段改寫：${what}` });
+    ctx.notes.push(`${id} ${name} 的歷史價格整段改寫成原來的 ${k >= 1 ? `1/${+k.toFixed(3)}` : `${+(1 / k).toFixed(3)} 倍`}，看成${what}：股數 ${before} → ${shares}、買價 ${buyOld} → ${h.buyPx}，總成本不變${cashBack ? `；不足 1 股的部分以 ${lc} 折現 ${cashBack} 元` : ''}${r.from ? `；Yahoo 晚了幾天才改寫，${r.from} 起已記下的市值一起補正` : ''}`);
+  }
+}
+// 安全網：持股一天變動超過 −35%／＋50%（台股漲跌幅 10%，只有分割、減資後恢復交易這類情況才會這樣）而歷史價格沒有整段調整，
+// 多半是 Yahoo 還沒改寫：那天先不記、讓這次執行失敗（每日自檢會寄信），等資料調整好由上面的 adjustSplits 修正後再補記。
+// 資料又多了 JUMP_WAIT 個交易日還是沒調整，就當成真的價格變動繼續記，免得帳戶一直停著
+const JUMP_LO = 0.65, JUMP_HI = 1.5, JUMP_WAIT = 5;
+function priceJumps(ctx, state, t) {
+  const out = [], date = ctx.M.cal[t], bad = r => r < JUMP_LO || r > JUMP_HI;
+  for (const p of state.strong.positions) {
+    const st = ctx.byId.get(p.id), i = st ? st.cal[t] : -1;
+    if (i >= 1 && bad(st.close[i] / st.close[i - 1])) out.push(`${p.id} ${p.name} ${date} 收盤 ${r2(st.close[i])}，前一個交易日 ${r2(st.close[i - 1])}`);
+  }
+  const c = ctx.M.etf.close[t], pc = t > 0 ? etfClose(ctx.M, t - 1) : 0;
+  if (state.etf.shares > 0 && c > 0 && pc > 0 && bad(c / pc)) out.push(`${ETF.id} ${ETF.name} ${date} 收盤 ${r2(c)}，前一個交易日 ${r2(pc)}`);
+  return out;
 }
 
 /* ---------- 成交 ---------- */
@@ -492,7 +605,7 @@ async function fillStrongBuy(ctx, state, o, t, size) {
   if (shares < 1) { o.status = 'cancelled'; o.note = '現金不夠買 1 股'; return; }
   const value = q.px * shares, fee = money(value * FEE);
   S.cash = r2(S.cash - value - fee);
-  S.positions.push({ id: o.id, name: o.name, market: o.market, sector: st.sector, shares, buyDate: date, buyPx: q.px, cost: money(value + fee), divs: 0, lastPx: r2(st.close[i]), lastDate: date, stopPx: null, ma60: null, orderNo: o.no });
+  S.positions.push({ id: o.id, name: o.name, market: o.market, sector: st.sector, shares, buyDate: date, buyPx: q.px, cost: money(value + fee), divs: 0, lastPx: r2(st.close[i]), lastDate: date, stopPx: null, ma60: null, orderNo: o.no, px0: [date, r2(st.open[i]), r2(st.close[i])], px: [] });
   Object.assign(o, { status: 'filled', shares, value: money(value), fee });
 }
 // 0050 照通知在開盤成交（和回測相同，開盤價就是開盤時能拿到的價格）；另外記下 12:00 的價格，看改成中午下單差多少
@@ -507,7 +620,7 @@ async function fillEtf(ctx, state, o, t) {
     if (shares < 1) { o.status = 'cancelled'; o.note = '現金不夠買 1 股'; return; }
     const value = px * shares, fee = money(value * FEE);
     E.cash = r2(E.cash - value - fee);
-    Object.assign(E, { shares, buyDate: date, buyPx: px, cost: money(value + fee), divs: 0 });
+    Object.assign(E, { shares, buyDate: date, buyPx: px, cost: money(value + fee), divs: 0, px0: [date, px, r2(M.etf.close[t])], px: [] });
     Object.assign(o, { status: 'filled', shares, value: money(value), fee });
   } else {
     if (!(E.shares > 0)) { o.status = 'cancelled'; o.note = '沒有持有'; return; }
@@ -518,7 +631,7 @@ async function fillEtf(ctx, state, o, t) {
       status: 'filled', shares: E.shares, value: money(value), fee, tax, divs: E.divs || 0,
       retPct: r2(((value - fee - tax + (E.divs || 0)) / E.cost - 1) * 100), buyDate: E.buyDate, buyPx: E.buyPx, holdDays: t - (ctx.dateIdx.get(E.buyDate) ?? t),
     });
-    Object.assign(E, { shares: 0, buyDate: null, buyPx: null, cost: 0, divs: 0 });
+    Object.assign(E, { shares: 0, buyDate: null, buyPx: null, cost: 0, divs: 0, px0: null, px: [] });
   }
 }
 async function executeDue(ctx, state, t) {
@@ -592,6 +705,20 @@ async function processDays(ctx, state) {
     const date = M.cal[t];
     const wait = t === ctx.L ? needsWait(ctx, state, t) : null;
     if (wait) { ctx.notes.push(wait); break; }
+    // 安全網（見 priceJumps）：先檢查，擋下來的話這天什麼都不動
+    const jumps = priceJumps(ctx, state, t);
+    if (jumps.length) {
+      const more = ctx.L - t;
+      if (more < JUMP_WAIT) {
+        ctx.halt = `${jumps.join('；')}：一天變動超過 −35%／＋50%，可能是分割或減資但 Yahoo 還沒整段調整歷史價格。${date} 起先不記，等資料調整好自動補記（再過 ${JUMP_WAIT - more} 個交易日還沒調整，就當成真的價格變動繼續記）`;
+        ctx.notes.push(ctx.halt);
+        break;
+      }
+      const msg = `${jumps.join('；')}：一天變動超過 −35%／＋50%，資料又過了 ${more} 個交易日仍沒有整段調整，當成真的價格變動繼續記（股數沒有調整，請人工確認）`;
+      ctx.notes.push(msg);
+      // 每日自檢看到最近 3 天內的 alerts 會寄信
+      state.alerts = [...(state.alerts || []), { at: ctx.runAt, date, note: msg }].slice(-20);
+    }
     // 該週最後交易日臨時休市（例如颱風）時，前一天收盤沒有做每週判斷：現在補做，晚一天動手
     const prev = state.lastDate;
     if (weekKey(prev) !== weekKey(date) && state.etf.decidedWeek !== weekKey(prev) && ctx.dateIdx.has(prev)) {
@@ -601,6 +728,7 @@ async function processDays(ctx, state) {
     await executeDue(ctx, state, t);
     for (const p of state.strong.positions) settleStrongDivs(ctx, state, p, t);
     settleEtfDivs(ctx, state, t);
+    if (state.etf.shares > 0) notePx(state.etf, date, etfBar(ctx));
     checkExits(ctx, state, t);
     state.daily.push(dailyRow(ctx, state, t));
     if (REVMOM) planRevMom(ctx, state, t); else planStrongBuys(ctx, state, t);
@@ -633,7 +761,7 @@ function attachBacktest(ctx, state) {
     asOf: last, initDate: state.initDate, startDate: state.startDate, daily, trades,
     next: rs?.next ? { sells: rs.next.sells.map(s => s.id), buys: rs.next.buys.map(b => b.id) } : null,
     etfSwitches: re?.etf?.switches || [],
-    assumptions: `回測引擎重跑同一段期間：強勢股中午價＝開盤與收盤的中間價、可買小數股；${ETF.id} 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息`,
+    assumptions: `回測引擎重跑同一段期間：個股中午價＝開盤與收盤的中間價、可買小數股；${ETF.id} 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息`,
   };
 }
 
@@ -680,7 +808,7 @@ function ordersCsv(state) {
   const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
   const head = ['單號', '類別', '買賣', '代號', '名稱', '原因', '訊號日', '預定成交', '單子存檔時間（台北）', '事後補記', '結果', '說明', '成交日', '成交價', '價格時間', '回測假設價', '價差%（對你不利為正）', '股數', '金額', '手續費', '證交稅', '這筆報酬%（含成本與股利）'];
   const rows = state.orders.map(o => [
-    o.no, o.pot === 'etf' ? `${ETF.short} 大盤開關` : '強勢股', o.side === 'buy' ? '買' : '賣', o.id, o.name, o.why, o.signalDate,
+    o.no, o.pot === 'etf' ? `${ETF.short} 大盤開關` : STRONG_NAME, o.side === 'buy' ? '買' : '賣', o.id, o.name, o.why, o.signalDate,
     `${o.execDate} ${o.when === 'open' ? '開盤' : '12:00'}`, taipei(o.createdAt), o.late ? '是' : '', STATUS[o.status] || o.status, o.note || '',
     o.fillDate || '', o.px ?? '', o.est ? '估計（查不到每分鐘資料）' : o.minute || '', o.btPx ?? '', o.diffPct ?? '', o.shares ?? o.planShares ?? '', o.value ?? '', o.fee ?? '', o.tax ?? '', o.retPct ?? '',
   ]);
@@ -768,7 +896,7 @@ async function main() {
     throw new Error(M.etfWhy);
   }
   if (!state) state = init(ctx, config);
-  else processed = await processDays(ctx, state);
+  else { adjustSplits(ctx, state); processed = await processDays(ctx, state); }
   attachBacktest(ctx, state);
   summarize(ctx, state);
   stampBench(ctx, state);
@@ -777,12 +905,14 @@ async function main() {
   state.runs = state.runs.slice(-RUNS_KEEP);
   writeJson('state.json', state);
   writeText('orders.csv', ordersCsv(state));
+  // 安全網擋下來時：記到前一天的紀錄照存，這次執行算失敗（run.json 寫下原因，每日自檢會寄信）
+  if (ctx.halt) throw new Error(ctx.halt);
   writeJson('run.json', { at: ctx.runAt, ok: true, event: EVENT, dataDate: meta.lastDate, processed, notes: ctx.notes });
 
   const s = state.summary, pend = state.orders.filter(o => o.status === 'pending');
   const lines = [
     `資料到 ${meta.lastDate}；這次記錄 ${processed.length ? processed.join('、') : '（沒有新的交易日）'}`,
-    `模擬帳戶 ${s.paper.total.toLocaleString('en-US')}（${ETF.short} ${s.paper.etf.toLocaleString('en-US')}、強勢股 ${s.paper.strong.toLocaleString('en-US')}）` + (s.backtest ? `；回測同期 ${s.backtest.total.toLocaleString('en-US')}` : ''),
+    `模擬帳戶 ${s.paper.total.toLocaleString('en-US')}（${ETF.short} ${s.paper.etf.toLocaleString('en-US')}、${STRONG_NAME} ${s.paper.strong.toLocaleString('en-US')}）` + (s.backtest ? `；回測同期 ${s.backtest.total.toLocaleString('en-US')}` : ''),
     pend.length ? `${s.nextDay} 的模擬單：${pend.map(o => `${o.when === 'open' ? '開盤' : '中午'}${o.side === 'buy' ? '買' : '賣'} ${o.name} ${o.id}`).join('、')}` : `${s.nextDay} 沒有模擬單`,
     ...ctx.notes,
   ];
@@ -831,7 +961,7 @@ async function replay(days) {
     const date = M.cal[L];
     ctx = makeCtx(M, closed, { date, hm: '21:00' }, L);
     ctx.runAt = new Date(`${date}T21:00:00+08:00`).toISOString();
-    if (!state) state = init(ctx, config); else await processDays(ctx, state);
+    if (!state) state = init(ctx, config); else { adjustSplits(ctx, state); await processDays(ctx, state); }
     for (const n of ctx.notes) if (!/只賣不買|沒有新的交易日/.test(n)) log.push(n);
   }
   attachBacktest(ctx, state);
@@ -849,33 +979,35 @@ async function replay(days) {
     probe.push(`${id} ${M.cal[t]} 12:00 ${q ? `${q.px}（${q.minute}）` : '查不到'}，當天${day}`);
   }
   const s = state.summary, b = s.backtest, O = state.orders, base = s.start.total;
+  const divEv = state.events.filter(e => e.kind !== 'split'), splitEv = state.events.filter(e => e.kind === 'split');
   const fmt = v => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
   const count = pot => Object.entries(O.filter(o => o.pot === pot).reduce((c, o) => ({ ...c, [o.status]: (c[o.status] || 0) + 1 }), {})).map(([k, v]) => `${STATUS[k]} ${v}`).join('、') || '沒有';
   annotate('notice', `重播（${LABEL}）${state.initDate} → ${state.lastDate}`, [
-    `${state.daily.length - 1} 個交易日；模擬帳戶 ${fmt(s.paper.total)}（${pct((s.paper.total / base - 1) * 100)}）：${ETF.short} ${fmt(s.paper.etf)}、強勢股 ${fmt(s.paper.strong)}`,
-    b ? `回測同期 ${fmt(b.total)}（${pct((b.total / base - 1) * 100)}）：${ETF.short} ${fmt(b.etf)}、強勢股 ${fmt(b.strong)}；差 ${fmt(s.paper.total - b.total)}` : '回測：沒有',
-    `強勢股單：${count('strong')}；${ETF.short} 單：${count('etf')}`,
+    `${state.daily.length - 1} 個交易日；模擬帳戶 ${fmt(s.paper.total)}（${pct((s.paper.total / base - 1) * 100)}）：${ETF.short} ${fmt(s.paper.etf)}、${STRONG_NAME} ${fmt(s.paper.strong)}`,
+    b ? `回測同期 ${fmt(b.total)}（${pct((b.total / base - 1) * 100)}）：${ETF.short} ${fmt(b.etf)}、${STRONG_NAME} ${fmt(b.strong)}；差 ${fmt(s.paper.total - b.total)}` : '回測：沒有',
+    `${STRONG_NAME}單：${count('strong')}；${ETF.short} 單：${count('etf')}`,
     `中午實價 ${s.slippage.count} 筆（平均價差 ${s.slippage.avgPct ?? '—'}%，買 ${s.slippage.buyAvgPct ?? '—'}%、賣 ${s.slippage.sellAvgPct ?? '—'}%）；估計價 ${s.slippage.estimated} 筆；${ETF.short} 改中午差 ${s.slippage.etfNoonAvgPct ?? '—'}%；事後補記 ${s.late}`,
     s.match ? `買進比對：回測 ${s.match.backtestBuys}、模擬 ${s.match.paperBuys}、相同 ${s.match.same}；只有回測：${s.match.onlyBacktest.join(' ') || '無'}；只有模擬：${s.match.onlyPaper.join(' ') || '無'}；下一天的單和回測一樣：${s.match.nextSame}` : '',
     `${ETF.short} 回測換手：${(state.backtest?.etfSwitches || []).map(w => `${w.date} ${w.action} ${w.px}`).join('、') || '無'}；模擬：${O.filter(o => o.pot === 'etf' && o.status === 'filled').map(o => `${o.fillDate} ${o.side} ${o.px}`).join('、') || '無'}`,
-    `股利入帳 ${state.events.length} 筆共 ${fmt(state.events.reduce((x, e) => x + e.amount, 0))} 元；持有：${s.holdings.map(h => `${h.id} ${h.shares} 股`).join('、') || '無'}${s.etf.shares ? `、${ETF.id} ${s.etf.shares} 股` : ''}`,
+    `股利入帳 ${divEv.length} 筆共 ${fmt(divEv.reduce((x, e) => x + e.amount, 0))} 元${splitEv.length ? `；分割調整 ${splitEv.length} 筆` : ''}；持有：${s.holdings.map(h => `${h.id} ${h.shares} 股`).join('、') || '無'}${s.etf.shares ? `、${ETF.id} ${s.etf.shares} 股` : ''}`,
     `查價測試：${probe.join('；')}`,
   ]);
-  if (state.events.length) annotate('notice', `${LABEL}：重播的股利入帳（${state.events.length} 筆）`, state.events.slice(-20).map(e => `${e.date} ${e.id} ${e.name} ${e.amount} 元`));
+  if (divEv.length) annotate('notice', `${LABEL}：重播的股利入帳（${divEv.length} 筆）`, divEv.slice(-20).map(e => `${e.date} ${e.id} ${e.name} ${e.amount} 元`));
+  if (splitEv.length) annotate('warning', `${LABEL}：重播時調整了分割（${splitEv.length} 筆，同一份資料不該發生）`, splitEv.map(e => `${e.date} ${e.id} ${e.name} ${e.note}：${e.sharesBefore} → ${e.sharesAfter} 股`));
   const bt = new Map((state.backtest?.trades || []).map(x => [`${x.id}@${x.buyDate}`, x]));
   const rows = O.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').map(o => {
     const sell = O.find(x => x.pot === 'strong' && x.side === 'sell' && x.status === 'filled' && x.id === o.id && x.buyDate === o.fillDate), x = bt.get(`${o.id}@${o.fillDate}`);
     return `${o.id} ${o.fillDate.slice(5)} 買 ${o.px}${o.est ? '' : '（實價）'} ${o.shares} 股 → ${sell ? `${sell.fillDate.slice(5)} 賣 ${sell.px} ${sell.retPct}%` : '持有'}｜回測 ${x ? `買 ${x.buyPx} → ${x.sellDate ? `${x.sellDate.slice(5)} 賣 ${x.sellPx}` : '持有'} ${x.retPct}%` : '沒買'}`;
   });
-  if (rows.length) annotate('notice', `${LABEL}：重播的強勢股交易（最近 ${Math.min(rows.length, 30)} 筆）`, rows.slice(-30));
+  if (rows.length) annotate('notice', `${LABEL}：重播的${STRONG_NAME}交易（最近 ${Math.min(rows.length, 30)} 筆）`, rows.slice(-30));
   const odd = O.filter(o => o.status === 'unfilled' || o.status === 'cancelled').map(o => `${o.no} ${STATUS[o.status]}：${o.note || ''}`);
   if (odd.length || log.length) annotate('notice', `${LABEL}：重播的沒成交、取消與提醒`, [...odd.slice(-15), ...[...new Set(log)].slice(-15)]);
 
   // 明顯錯誤就讓這一步失敗（GitHub 會寄信）
   const errors = [];
   if (!(s.paper.total > 0)) errors.push('模擬帳戶總值不是正數');
-  if (state.strong.cash < -1 || state.etf.cash < -1) errors.push(`現金變負的：強勢股 ${state.strong.cash}、${ETF.short} ${state.etf.cash}`);
-  if (state.strong.positions.length > K) errors.push(`強勢股持有 ${state.strong.positions.length} 檔，超過 ${K}`);
+  if (state.strong.cash < -1 || state.etf.cash < -1) errors.push(`現金變負的：${STRONG_NAME} ${state.strong.cash}、${ETF.short} ${state.etf.cash}`);
+  if (state.strong.positions.length > K) errors.push(`${STRONG_NAME}持有 ${state.strong.positions.length} 檔，超過 ${K}`);
   if (new Set(O.map(o => o.no)).size !== O.length) errors.push('單號重複');
   if (O.some(o => o.late)) errors.push('重播不該有事後補記的單');
   if (errors.length) { annotate('error', `重播檢查沒過（${LABEL}）`, errors); process.exitCode = 1; }
