@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "note": "模擬帳戶，不會送出真實委託；由成員的紀錄合成（scripts/paper-basket.mjs）",
+ "config": {
+  "etfCapital": 300000,
+  "strongCapital": 700000,
+  "strategy": {
+   "mode": "basket"
+  },
+  "etf": {
+   "id": "00631L",
+   "name": "元大台灣50正2",
+   "short": "正2"
+  }
+ },
+ "rules": {
+  "strong": "正2開關 30%＋個股籃 70%",
+  "etf": "大盤開關（0050＋60 日季線，每週看一次）"
+ },
+ "createdAt": "2026-12-30T10:50:54.559Z",
+ "initDate": "2026-12-30",
+ "startDate": "2026-12-31",
+ "lastDate": "2026-12-30",
+ "updated": "2026-12-30T10:50:58.709Z",
+ "etf": {
+  "cash": 300000,
+  "shares": 0,
+  "want": false,
+  "gate": null,
+  "buyDate": null,
+  "buyPx": null,
+  "cost": 0,
+  "divs": 0
+ },
+ "strong": {
+  "cash": 700000,
+  "positions": []
+ },
+ "orders": [],
+ "events": [],
+ "daily": [
+  {
+   "date": "2026-12-30",
+   "etf": 300000,
+   "strong": 700000,
+   "total": 1000000,
+   "etfCash": 300000,
+   "strongCash": 700000,
+   "held": 0,
+   "e50": 91.5
+  }
+ ],
+ "runs": [],
+ "backtest": null,
+ "sleeves": [
+  {
+   "key": "revmom",
+   "label": "月營收動能",
+   "capital": 175000,
+   "started": true,
+   "initDate": "2026-12-30",
+   "startDate": "2027-01-12",
+   "lastDate": "2026-12-30",
+   "paper": 175000,
+   "backtest": null,
+   "holdings": 0,
+   "pending": 0
+  },
+  {
+   "key": "revsue",
+   "label": "營收動能＋營收驚喜",
+   "capital": 175000,
+   "started": true,
+   "initDate": "2026-12-30",
+   "startDate": "2027-01-12",
+   "lastDate": "2026-12-30",
+   "paper": 175000,
+   "backtest": null,
+   "holdings": 0,
+   "pending": 0
+  },
+  {
+   "key": "revtru",
+   "label": "營收動能＋投信買超",
+   "capital": 175000,
+   "started": true,
+   "initDate": "2026-12-30",
+   "startDate": "2027-01-12",
+   "lastDate": "2026-12-30",
+   "paper": 175000,
+   "backtest": null,
+   "holdings": 0,
+   "pending": 0
+  },
+  {
+   "key": "foreign",
+   "label": "外資排名版",
+   "capital": 175000,
+   "started": true,
+   "initDate": "2026-12-30",
+   "startDate": "2026-12-31",
+   "lastDate": "2026-12-30",
+   "paper": 175000,
+   "backtest": null,
+   "holdings": 0,
+   "pending": 0
+  }
+ ],
+ "summary": {
+  "asOf": "2026-12-30",
+  "dataDate": "2026-12-30",
+  "nextDay": "2026-12-31",
+  "start": {
+   "etf": 300000,
+   "strong": 700000,
+   "total": 1000000
+  },
+  "paper": {
+   "etf": 300000,
+   "strong": 700000,
+   "total": 1000000
+  },
+  "backtest": null,
+  "slippage": {
+   "count": 0,
+   "avgPct": null,
+   "worstPct": null,
+   "buyAvgPct": null,
+   "sellAvgPct": null,
+   "estimated": 0,
+   "etfNoonAvgPct": null
+  },
+  "late": 0,
+  "unfilled": 0,
+  "match": null,
+  "holdings": [],
+  "etf": {
+   "shares": 0,
+   "cash": 300000,
+   "value": 300000,
+   "want": false,
+   "gate": null,
+   "buyDate": null,
+   "buyPx": null
+  }
+ }
+}

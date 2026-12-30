@@ -1,0 +1,10 @@
+{
+ "at": "2026-12-30T10:50:53.239Z",
+ "ok": true,
+ "waiting": true,
+ "event": "push",
+ "dataDate": "2026-12-30",
+ "notes": [
+  "回測網站還沒有 00631L 的資料（data/etf-00631L.json.gz），等每天的資料更新後自動開始記錄"
+ ]
+}
