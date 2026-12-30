@@ -8,6 +8,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23257de0'/%3E%3Cpath d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <style>
+  :root { --series-3: #8e5bd6; --series-4: #12968a; }
+  @media (prefers-color-scheme: dark) { :root { --series-3: #b07ee8; --series-4: #3fb8a6; } }
   .page { max-width: 1080px; padding-top: 16px; padding-bottom: 24px; }
   .top-row a { font-size: 13px; color: var(--accent); text-decoration: none; }
   .warn { background: var(--warn-bg); border-color: var(--warn-line); }
@@ -19,9 +21,38 @@
   #chart svg { width: 100%; height: 180px; display: block; }
   .legend span { margin-right: 14px; font-size: 13px; }
   .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; }
-  .accts { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
-  .accts a { font-size: 14px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; background: var(--surface); }
-  .accts a.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  h2.h { font-size: 16px; margin: 0; }
+  .asof { font-size: 13px; color: var(--text-2); margin: 0 0 8px; }
+  .sum { font-size: 16.5px; font-weight: 600; border-color: var(--accent); }
+  .sum .sub { display: block; font-weight: 400; font-size: 13.5px; color: var(--text-2); margin-top: 4px; }
+  .ov td.l { white-space: normal; min-width: 6.5em; }
+  .ov td small, #dName small { color: var(--text-2); font-size: 12px; margin-left: 6px; font-weight: 400; }
+  .ov a { color: inherit; text-decoration: none; }
+  .ov tr[data-a] { cursor: pointer; }
+  .ov tr[data-a]:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .ov tr.on td { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  .ov tr.on td:first-child { box-shadow: inset 3px 0 var(--accent); }
+  .ov tr.on a { font-weight: 650; }
+  .ov tr.grp td { color: var(--text-2); font-size: 12.5px; font-weight: 700; padding-top: 12px; text-align: left; border-bottom: 0; white-space: normal; }
+  .ov tr.base td { color: var(--text-2); }
+  .ok { color: var(--down); } .no { color: var(--up); } .wait { color: var(--text-2); }
+  .dim { opacity: .55; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+  .seg button { background: none; border: 0; padding: 4px 10px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  #trend svg { display: block; }
+  #trend text { font-size: 12px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+  #trend text.lab { font-size: 13px; }
+  #detail > h2 { font-size: 18px; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .rules3 { margin: 0; padding-left: 20px; } .rules3 li { margin: 4px 0; }
+  details.box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+  details.box > summary { cursor: pointer; font-weight: 600; }
+  details.box > summary .muted { font-weight: 400; font-size: 13.5px; }
+  details.box[open] > summary { margin-bottom: 10px; }
+  details.box h3 { font-size: 15px; margin: 18px 0 6px; }
+  details.box h3:first-of-type { margin-top: 4px; }
+  .gloss dt { font-weight: 600; margin-top: 10px; font-size: 14px; }
+  .gloss dd { margin: 2px 0 0; color: var(--text-2); font-size: 13.5px; }
 </style>
 </head>
 <body>
@@ -34,83 +65,88 @@
 </header>
 
 <main class="wrap page">
-  <nav class="accts" aria-label="模擬帳戶">
-    <a id="tab-main" href="paper.html">v3.1：0050 大盤開關＋強勢股</a>
-    <a id="tab-foreign" href="paper.html?a=foreign">外資排名版（只有強勢股）</a>
-    <a id="tab-revmom" href="paper.html?a=revmom">月營收動能版（只有強勢股）</a>
-    <a id="tab-mix82" href="paper.html?a=mix82">大盤開關 80%＋月營收動能 20%</a>
-    <a id="tab-mix73" href="paper.html?a=mix73">大盤開關 70%＋月營收動能 30%</a>
-    <a id="tab-basket" href="paper.html?a=basket">個股籃（4 種選股各 1/4）</a>
-    <a id="tab-basket55" href="paper.html?a=basket55">大盤開關 50%＋個股籃 50%</a>
-  </nav>
   <div id="status" class="status busy">讀取紀錄中…</div>
   <div id="out" hidden>
-    <p id="headline" class="summary"></p>
-    <div id="kpis" class="kpis"></div>
+    <p id="asof" class="asof"></p>
+    <p id="summary" class="summary sum"></p>
 
-    <div class="card" id="totalCard" hidden>
-      <div class="card-head"><h2>整個帳戶並排（0050 大盤開關＋個股）</h2></div>
-      <div class="table-wrap"><table id="totals" class="tbl"></table></div>
-      <p id="totalNote" class="empty"></p>
-    </div>
-    <div class="card" id="compareCard" hidden>
-      <div class="card-head"><h2>個股部分並排</h2></div>
-      <div class="table-wrap"><table id="compare" class="tbl"></table></div>
-      <p id="compareNote" class="empty"></p>
-    </div>
-    <div class="card" id="healthCard" hidden>
-      <div class="card-head"><h2>月營收動能健康檢查</h2></div>
-      <p id="healthLine" class="empty"></p>
-      <div id="healthKpis" class="kpis"></div>
-      <div class="table-wrap"><table id="health" class="tbl"></table></div>
-      <p id="healthNote" class="empty"></p>
+    <div class="card">
+      <div class="card-head"><h2 class="h">7 個帳戶總覽</h2></div>
+      <div class="table-wrap"><table id="overview" class="tbl ov"></table></div>
+      <p id="overviewNote" class="empty"></p>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2 id="nextTitle">下一個交易日的模擬單</h2></div>
-      <div id="next"></div>
+      <div class="card-head"><h2 class="h">走勢：同一天從 100 起算</h2>
+        <div class="seg" role="group" aria-label="要看哪一組"><button type="button" data-g="whole">整個帳戶</button><button type="button" data-g="stock">只有個股</button></div></div>
+      <div id="trend"></div>
+      <p id="trendNote" class="empty"></p>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>目前持有</h2></div>
-      <div id="holdings"></div>
+      <div class="card-head"><h2 class="h">三個月後怎麼判斷</h2></div>
+      <p id="judgeLine" class="empty"></p>
+      <div class="table-wrap"><table id="judge" class="tbl ov"></table></div>
+      <p id="judgeNote" class="empty"></p>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>模擬帳戶和回測</h2></div>
-      <div id="legend" class="legend"></div>
-      <div id="chart"></div>
-      <div class="table-wrap"><table id="pots" class="tbl"></table></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h2>每月小結</h2></div>
-      <div class="table-wrap"><table id="monthly" class="tbl"></table></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h2>每一張模擬單</h2><a id="csvLink" class="muted" href="#" style="font-size:13px">下載 CSV</a></div>
-      <div class="table-wrap"><table id="orders" class="tbl"></table></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h2>回測同一段期間的交易</h2></div>
-      <div id="btTrades"></div>
-    </div>
-
-    <div class="card notes">
-      <div class="card-head"><h2>怎麼看</h2></div>
-      <p><b>價差</b>：強勢股用 12:00 那一分鐘的實際成交價，和回測假設的「開盤與收盤的中間價」比。正數表示比回測假設的價格差（買得比較貴或賣得比較便宜）。查不到每分鐘資料時才用估計價，並標成「估計」。0050 照通知在開盤成交，和回測相同，另外列出改成中午下單會差多少。</p>
-      <p><b>事後補記</b>：單子存檔時間晚於預定成交時間，表示那天的排程沒有準時跑，是之後補上的。真的自動下單時，這種單就會錯過。</p>
-      <p><b>回測同期</b>：每次更新都用回測引擎把同一段期間重跑一次。模擬帳戶以整數股、實際中午價成交並把現金股利入帳；回測可買小數股、用估計價。差距會隨交易慢慢累積，筆數少的時候不代表什麼。</p>
-      <p><b>沒有算到的</b>：最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資或配股。</p>
-      <p id="rulesMain">規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
-      <p id="rulesRevmom" hidden>月營收動能版：FinLab 公開的規則。每月 11 日以後的第一個交易日收盤（上個月營收公告期限是 10 日），從當天成交值前 250 名、股價 10 元以上的股票裡，挑「近 3 個月平均營收高於近 12 個月平均、收盤站上 20／60／120 日線」的，依近 5 日平均漲幅取前 10 名；隔天中午賣掉不在名單裡的、買進名單裡還沒持有的。每天收盤跌到買價 −10% 就隔天中午賣，空出來的錢等下個月換股；不看大盤。<span id="revOnly">只有強勢股部分、起始 20 萬。</span>2019～2026 回測 20.8 倍、最大跌幅 44%（0050 一直抱著 5.76 倍、34%），但優勢靠「11 日一過就換股」，晚 3～4 天就少掉大半，近 3 年也變小；一個月只換一次，要看好幾個月才看得出差別。研究工具，不構成投資建議。</p>
-      <p id="rulesMix" hidden>大盤開關＋月營收動能：App 自動選股（2026-12-27 起的預設）建議的分法。0050 部分照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手），個股部分照上面的月營收動能規則，兩部分各自運作、不會互相挪錢；回測的比例試算有每年調回原比例，所以長期下來兩者的比例會和回測慢慢不同。2019/03～2026/12 回測（每年調回）：80%／20% 是 1 元變成 6.56 元、最大跌幅 22%，70%／30% 是 7.78 元、24%；0050 一直抱著 5.76 元、34%。</p>
-      <p id="rulesBasket" hidden>個股籃：2026-12-29 策略組合研究的做法，把錢平分給 4 種選股，各自運作、不互相挪錢、不定期調回 1/4。① 月營收動能（上面那套規則）② 營收動能＋營收驚喜：同樣的條件與換股日，排名改成「近 5 日漲幅百分位＋營收驚喜百分位」（營收驚喜＝上個月營收年增率比之前 12 個月的年增率平均高多少，再除以它們的起伏）③ 營收動能＋投信買超：排名改成「近 5 日漲幅百分位＋投信近 20 日買超占成交金額百分位」④ 外資排名版：強勢股輪動 v3.1 的候選股與出場規則（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、加權指數在季線下只賣不買、每天補位），只是改依外資近 20 日買超占成交金額排名。①～③ 各 10 檔、跌 10% 停損，換股日漲停買不到就留現金。三種營收排名挑到的股票只重疊 2～3 成，平均同時抱約 20 多檔。2019/03～2026/12 回測（成交值前 250 名、碰漲停就算買不到）個股籃 12.6 倍、最大跌幅 28%，月營收動能單獨 11.1 倍、46%；不過後三個成員是研究裡表現較好才挑進來的，有挑選偏差，所以先在這裡觀察新資料。<span id="basketMoney">每份 25 萬、合計 100 萬。</span>研究工具，不構成投資建議。</p>
-      <p id="rulesBasket55" hidden>大盤開關 50%＋個股籃 50%：2026-12-29 策略組合研究的「D」。0050 部分 50 萬照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）；個股部分 50 萬照上面的個股籃規則，4 種選股各 12.5 萬（月營收的三種各 10 檔，每檔約 1.25 萬；實際下單時最低手續費 20 元會比這裡多一點成本，這裡沒算）。每份錢各自運作、不互相挪錢，也不調回 50／50；研究裡的 D 每月調回比例，所以幾年後會和研究的數字慢慢不同。2019/03～2026/12 回測（每月調回）：一般 9.2 倍、最大跌幅 17%；晚一天 10.9 倍、17%；接近實盤 7.9 倍、19%。同期大盤開關 80%＋月營收動能 20% 是 6.5 倍／18%、7.4 倍／16%、5.7 倍／24%。研究工具，不構成投資建議。</p>
-      <p id="rulesForeign" hidden>外資排名版：候選股、停損、60 日線、5 檔、中午成交和大盤季線開關都和 v3.1 一樣，只把「近 60 日漲幅排名」換成「外資近 20 日買超金額 ÷ 同期成交金額」排名（外資不含外資自營商，資料來自證交所與櫃買中心，每天盤後公布）。只有強勢股部分、起始 20 萬，和 v3.1 的強勢股部分一樣大，方便並排比較。2019～2026 回測 8.30 倍、最大跌幅 39%（v3.1 是 2.94 倍、64%），但最大的一筆賺錢來自 2020～21 年的長榮，2019、2020 兩年表現差；這裡是觀察用，看實際每天的單和回測差多少，不代表以後會贏。研究工具，不構成投資建議。</p>
-    </div>
+    <section id="detail">
+      <h2 id="dName"></h2>
+      <p id="dEmpty" class="status" hidden></p>
+      <div id="dTop">
+        <p id="healthWarn" class="summary warn" hidden></p>
+        <div class="card">
+          <p id="nextHead" style="margin:0"></p>
+          <div id="next"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 class="h">這個帳戶的規則</h2></div>
+        <ul id="rules3" class="rules3"></ul>
+      </div>
+      <div id="dMore">
+        <details class="box" id="holdBox"><summary id="holdSum">目前持有</summary><div id="holdings"></div></details>
+        <details class="box" id="checkBox"><summary id="checkSum">程式有沒有照規則跑</summary>
+          <div id="kpis" class="kpis"></div>
+          <h3>模擬帳戶和「照回測應該是」</h3>
+          <div id="legend" class="legend"></div>
+          <div id="chart"></div>
+          <div class="table-wrap"><table id="pots" class="tbl"></table></div>
+          <div id="healthCard" hidden>
+            <h3>月營收動能健康檢查</h3>
+            <p id="healthLine" class="empty"></p>
+            <div id="healthKpis" class="kpis"></div>
+            <div class="table-wrap"><table id="health" class="tbl"></table></div>
+            <p id="healthNote" class="empty"></p>
+          </div>
+          <h3>照回測應該做的交易</h3>
+          <div id="btTrades"></div>
+          <h3>每月小結</h3>
+          <div class="table-wrap"><table id="monthly" class="tbl"></table></div>
+          <h3>每一張模擬單 <a id="csvLink" class="muted" href="#" style="font-size:13px;font-weight:400">下載 CSV</a></h3>
+          <div class="table-wrap"><table id="orders" class="tbl"></table></div>
+        </details>
+      </div>
+      <details class="box notes"><summary>完整規則（原文）</summary>
+        <p id="rulesMain">規則：強勢股輪動 v3.1（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、指數在季線上才買）；0050 大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）。研究工具，不構成投資建議。</p>
+        <p id="rulesRevmom" hidden>月營收動能版：FinLab 公開的規則。每月 11 日以後的第一個交易日收盤（上個月營收公告期限是 10 日），從當天成交值前 250 名、股價 10 元以上的股票裡，挑「近 3 個月平均營收高於近 12 個月平均、收盤站上 20／60／120 日線」的，依近 5 日平均漲幅取前 10 名；隔天中午賣掉不在名單裡的、買進名單裡還沒持有的。每天收盤跌到買價 −10% 就隔天中午賣，空出來的錢等下個月換股；不看大盤。<span id="revOnly">只有強勢股部分、起始 20 萬。</span>2019～2026 回測 20.8 倍、最大跌幅 44%（0050 一直抱著 5.76 倍、34%），但優勢靠「11 日一過就換股」，晚 3～4 天就少掉大半，近 3 年也變小；一個月只換一次，要看好幾個月才看得出差別。研究工具，不構成投資建議。</p>
+        <p id="rulesMix" hidden>大盤開關＋月營收動能：App 自動選股（2026-12-27 起的預設）建議的分法。0050 部分照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手），個股部分照上面的月營收動能規則，兩部分各自運作、不會互相挪錢；回測的比例試算有每年調回原比例，所以長期下來兩者的比例會和回測慢慢不同。2019/03～2026/12 回測（每年調回）：80%／20% 是 1 元變成 6.56 元、最大跌幅 22%，70%／30% 是 7.78 元、24%；0050 一直抱著 5.76 元、34%。</p>
+        <p id="rulesBasket" hidden>個股籃：2026-12-29 策略組合研究的做法，把錢平分給 4 種選股，各自運作、不互相挪錢、不定期調回 1/4。① 月營收動能（上面那套規則）② 營收動能＋營收驚喜：同樣的條件與換股日，排名改成「近 5 日漲幅百分位＋營收驚喜百分位」（營收驚喜＝上個月營收年增率比之前 12 個月的年增率平均高多少，再除以它們的起伏）③ 營收動能＋投信買超：排名改成「近 5 日漲幅百分位＋投信近 20 日買超占成交金額百分位」④ 外資排名版：強勢股輪動 v3.1 的候選股與出場規則（最多 5 檔、買價 −15% 或跌破 60 日線隔天中午賣、加權指數在季線下只賣不買、每天補位），只是改依外資近 20 日買超占成交金額排名。①～③ 各 10 檔、跌 10% 停損，換股日漲停買不到就留現金。三種營收排名挑到的股票只重疊 2～3 成，平均同時抱約 20 多檔。2019/03～2026/12 回測（成交值前 250 名、碰漲停就算買不到）個股籃 12.6 倍、最大跌幅 28%，月營收動能單獨 11.1 倍、46%；不過後三個成員是研究裡表現較好才挑進來的，有挑選偏差，所以先在這裡觀察新資料。<span id="basketMoney">每份 25 萬、合計 100 萬。</span>研究工具，不構成投資建議。</p>
+        <p id="rulesBasket55" hidden>大盤開關 50%＋個股籃 50%：2026-12-29 策略組合研究的「D」。0050 部分 50 萬照大盤開關（每週最後交易日看加權指數與 60 日季線，下一個交易日開盤動手）；個股部分 50 萬照上面的個股籃規則，4 種選股各 12.5 萬（月營收的三種各 10 檔，每檔約 1.25 萬；實際下單時最低手續費 20 元會比這裡多一點成本，這裡沒算）。每份錢各自運作、不互相挪錢，也不調回 50／50；研究裡的 D 每月調回比例，所以幾年後會和研究的數字慢慢不同。2019/03～2026/12 回測（每月調回）：一般 9.2 倍、最大跌幅 17%；晚一天 10.9 倍、17%；接近實盤 7.9 倍、19%。同期大盤開關 80%＋月營收動能 20% 是 6.5 倍／18%、7.4 倍／16%、5.7 倍／24%。研究工具，不構成投資建議。</p>
+        <p id="rulesForeign" hidden>外資排名版：候選股、停損、60 日線、5 檔、中午成交和大盤季線開關都和 v3.1 一樣，只把「近 60 日漲幅排名」換成「外資近 20 日買超金額 ÷ 同期成交金額」排名（外資不含外資自營商，資料來自證交所與櫃買中心，每天盤後公布）。只有強勢股部分、起始 20 萬，和 v3.1 的強勢股部分一樣大，方便並排比較。2019～2026 回測 8.30 倍、最大跌幅 39%（v3.1 是 2.94 倍、64%），但最大的一筆賺錢來自 2020～21 年的長榮，2019、2020 兩年表現差；這裡是觀察用，看實際每天的單和回測差多少，不代表以後會贏。研究工具，不構成投資建議。</p>
+      </details>
+      <details class="box"><summary>名詞解釋</summary>
+        <dl class="gloss">
+          <dt>比 0050</dt><dd>同一段期間，這個帳戶的報酬減掉「0050 一直抱著（含股利）」的報酬，單位是百分點。＋2.0 就是多賺 2 個百分點。</dd>
+          <dt>最大跌幅</dt><dd>從之前的最高點往下跌，最多跌過幾 %。</dd>
+          <dt>照回測應該是（以前叫「回測同期」）</dt><dd>每次更新都用回測程式把同一段期間重跑一次，算出「照規則應該有多少錢」。模擬帳戶用整數股、中午實際價成交、把現金股利入帳；回測可以買小數股、用估計價，所以會慢慢差一點。筆數少的時候差多少都不代表什麼。</dd>
+          <dt>中午價比預期（以前叫「價差」）</dt><dd>個股用 12:00 那一分鐘的實際成交價，和回測假設的「開盤與收盤的中間價」比。＋表示買得比較貴或賣得比較便宜。查不到每分鐘資料時才用估計價，標成「估計」。0050 照通知在開盤成交，和回測一樣，另外列出改成中午下單會差多少。</dd>
+          <dt>事後補記</dt><dd>單子存檔的時間晚於預定成交時間，表示那天的排程沒有準時跑，是之後補上的。真的自動下單時，這種單就會錯過。</dd>
+          <dt>沒有算到的</dt><dd>最低手續費與券商折扣、盤中零股的價格和一般交易不同、下市股票、處置股（手機版會排除，這裡照回測規則不排除）、減資或配股。</dd>
+          <dt>這頁是什麼</dt><dd>研究工具，不構成投資建議。不會真的下單。</dd>
+        </dl>
+      </details>
+    </section>
   </div>
 </main>
 
@@ -119,24 +155,53 @@
   const host = location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] : 'inawenn';
   const repo = location.hostname.endsWith('github.io') ? (location.pathname.split('/')[1] || 'tw-backtest') : 'tw-backtest';
   const DIRS = { main: 'paper', foreign: 'paper-foreign', revmom: 'paper-revmom', mix82: 'paper-mix82', mix73: 'paper-mix73', basket: 'paper-basket', basket55: 'paper-basket55' };
-  const NAMES = { main: 'v3.1', foreign: '外資排名版', revmom: '月營收動能版', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket: '個股籃', basket55: '大盤開關 50%＋個股籃 50%' };
-  const MIX = ['mix82', 'mix73'], STRONG3 = ['main', 'foreign', 'revmom', 'basket'], TOTALS = ['main', 'mix82', 'mix73', 'basket55'];
-  const ACCT = DIRS[new URLSearchParams(location.search).get('a')] ? new URLSearchParams(location.search).get('a') : 'main';
+  const NAMES = { main: '大盤開關 80%＋強勢股 v3.1 20%', foreign: '外資排名版（只有個股）', revmom: '月營收動能版（只有個股）', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket: '個股籃（只有個股，4 種選股各 1/4）', basket55: '大盤開關 50%＋個股籃 50%' };
+  const SHORT = { main: '80/20 強勢股 v3.1', mix82: '80/20 月營收', mix73: '70/30 月營收', basket55: '50/50 個股籃', foreign: '外資排名', revmom: '月營收', basket: '個股籃' };
+  const LINE = { main: '80/20 v3.1', mix82: '80/20 月營收', mix73: '70/30 月營收', basket55: '50/50 個股籃', foreign: '外資排名', revmom: '月營收', basket: '個股籃' };
+  const COLOR = { main: 'var(--series-2)', mix82: 'var(--series-1)', mix73: 'var(--series-3)', basket55: 'var(--series-4)', foreign: 'var(--series-2)', revmom: 'var(--series-1)', basket: 'var(--series-4)' };
+  const GROUPS = { whole: ['main', 'mix82', 'mix73', 'basket55'], stock: ['foreign', 'revmom', 'basket'] };
+  const ORDER = [...GROUPS.whole, ...GROUPS.stock];
+  // 2026-12-29 策略組合研究的回測最大跌幅（2019/03～2026/12；營收類用「接近實盤」：成交值前 250 名、碰漲停就算買不到；組合每月調回比例）
+  const REFDD = { main: 26, mix82: 24, mix73: 27, basket55: 19, foreign: 39, revmom: 46, basket: 28 };
+  const GATE = '加權指數在 60 日季線上就抱 0050，跌破就換現金；每週最後一個交易日收盤看一次，隔天開盤動手';
+  const REV10 = '每月 11 日以後第一個交易日，換成月營收動能前 10 名（從成交值前 250 名挑）；跌 10% 停損，空出來的錢等下個月';
+  const RULES3 = {
+    main: [`0050 部分 80 萬：${GATE}。`, '強勢股部分 20 萬：強勢股輪動 v3.1，最多 5 檔；買價跌 15% 或跌破 60 日線就隔天中午賣；指數在季線下只賣不買。', `兩部分不互相挪錢。回測最大跌幅約 ${REFDD.main}%（0050 一直抱著 34%）。`],
+    mix82: [`0050 部分 80 萬：${GATE}。`, `個股部分 20 萬：${REV10}。`, `兩部分不互相挪錢。回測最大跌幅約 ${REFDD.mix82}%（0050 一直抱著 34%）。`],
+    mix73: [`0050 部分 70 萬：${GATE}。`, `個股部分 30 萬：${REV10}。`, `兩部分不互相挪錢。回測最大跌幅約 ${REFDD.mix73}%（0050 一直抱著 34%）。`],
+    basket55: [`0050 部分 50 萬：${GATE}。`, '個股部分 50 萬分成 4 份各 12.5 萬：月營收動能、營收動能＋營收驚喜、營收動能＋投信買超（各 10 檔、每月 11 日以後換一次），加上外資排名版（最多 5 檔、每天補位）。', `每份錢各自運作、不互相挪錢。回測最大跌幅約 ${REFDD.basket55}%（0050 一直抱著 34%）。`],
+    foreign: ['只有個股部分 20 萬，和 v3.1 的強勢股部分一樣大，方便比較。', '依外資近 20 日買超占成交金額排名，最多 5 檔；買價跌 15% 或跌破 60 日線就隔天中午賣；指數在季線下只賣不買。', `回測最大跌幅約 ${REFDD.foreign}%（v3.1 的強勢股是 64%）。`],
+    revmom: ['只有個股部分 20 萬，不看大盤。', `${REV10}。`, `回測最大跌幅約 ${REFDD.revmom}%，是 7 個裡起伏最大的。`],
+    basket: ['只有個股部分 100 萬，平分 4 份各 25 萬。', '月營收動能、營收動能＋營收驚喜、營收動能＋投信買超（各 10 檔、每月 11 日以後換一次），加上外資排名版（最多 5 檔、每天補位）。', `每份錢各自運作、不互相挪錢。回測最大跌幅約 ${REFDD.basket}%（月營收動能單獨是 46%）。`],
+  };
+  const MIX = ['mix82', 'mix73'];
+  const acctOf = () => { const a = new URLSearchParams(location.search).get('a'); return DIRS[a] ? a : 'main'; };
+  const urlOf = a => (a === 'main' ? 'paper.html' : `paper.html?a=${a}`);
+  let ACCT = acctOf(), GROUP = GROUPS.stock.includes(ACCT) ? 'stock' : 'whole';
   const rawOf = a => `https://raw.githubusercontent.com/${host}/${repo}/main/${DIRS[a]}/`;
-  const RAW = rawOf(ACCT);
   const $ = id => document.getElementById(id);
-  $(`tab-${ACCT}`).classList.add('on');
-  if (ACCT !== 'main') { document.title = `模擬下單紀錄：${NAMES[ACCT]}`; $('rulesMain').hidden = true; $(ACCT === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false; if (ACCT === 'basket' || ACCT === 'basket55') { $('rulesBasket').hidden = false; $('revOnly').hidden = true; } if (ACCT === 'basket55') { $('rulesBasket55').hidden = false; $('basketMoney').hidden = true; } if (MIX.includes(ACCT)) { $('rulesMix').hidden = false; $('revOnly').hidden = true; } }
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const n0 = v => (v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(v).toLocaleString('en-US'));
   const px = v => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
   const sp = (v, d = 2) => (v == null || !Number.isFinite(Number(v)) ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(d)}%`);
   const cls = v => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+  // 總覽用：比例 → 一位小數的百分比／百分點；四捨五入成 0 就不帶正負號、不上色
+  const r1 = v => Number((v * 100).toFixed(1));
+  const pc = v => (v == null || !Number.isFinite(v) ? '—' : r1(v) === 0 ? '0.0%' : `${r1(v) > 0 ? '+' : '−'}${Math.abs(r1(v)).toFixed(1)}%`);
+  const pp = v => (v == null || !Number.isFinite(v) ? '—' : r1(v) === 0 ? '0.0' : `${r1(v) > 0 ? '+' : '−'}${Math.abs(r1(v)).toFixed(1)}`);
+  const c1 = v => (v == null || !Number.isFinite(v) ? '' : r1(v) > 0 ? 'up' : r1(v) < 0 ? 'down' : '');
+  const ddTxt = dd => (dd == null ? '—' : dd < 0.0005 ? '0%' : `−${(dd * 100).toFixed(1)}%`);
   const md = d => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '—');
   const tpe = iso => { if (!iso) return '—'; const s = new Date(Date.parse(iso) + 8 * 3600e3).toISOString(); return `${md(s.slice(0, 10))} ${s.slice(11, 16)}`; };
-  const POT = { etf: '0050', strong: '強勢股' };
+  const POT = { etf: '0050', strong: '個股' };
   const STATUS = { pending: '待成交', filled: '成交', unfilled: '沒成交', cancelled: '取消' };
   const table = (el, head, rows) => { el.innerHTML = `<thead><tr>${head.map(h => `<th class="${h[1] || ''}">${h[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`; };
+
+  const ALL = {}, RUNS = {};
+  let E50 = [], C = null, END = null, DAYS = 0;
+  // rows 依日期排好；取 d 當天或之前最近一筆 key > 0 的值（某天缺價時沿用前一筆）
+  const lastAt = (rows, d, key) => { let v = null; for (const r of rows) { if (r.date > d) break; if (r[key] > 0) v = r[key]; } return v; };
+  const started = () => ORDER.filter(a => ALL[a]?.daily?.length);
 
   async function getState(a) {
     const r = await fetch(`${rawOf(a)}state.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -144,54 +209,143 @@
     if (!r.ok) throw new Error(`讀不到紀錄（HTTP ${r.status}）`);
     return r.json();
   }
-  async function load() {
-    const S = await getState(ACCT);
-    if (!S) {
-      let why = '還沒有紀錄：第一次執行完成後才會出現。';
-      if (ACCT !== 'main') {
-        const run = await fetch(`${RAW}run.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
-        why = `${NAMES[ACCT]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : ACCT === 'foreign' ? '等回測網站把外資資料補齊後，會自動開始。' : MIX.includes(ACCT) || ACCT === 'basket55' ? '第一次執行完成後才會出現。' : '等回測網站把月營收資料補齊後，會自動開始。'}`;
-      }
-      throw new Error(why);
+  const getRun = a => fetch(`${rawOf(a)}run.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+  // 從共同起點 C（最晚開始記錄的帳戶那天）收盤算到這個帳戶最新收盤：報酬、0050 一直抱著的報酬、最大跌幅
+  function stats(a) {
+    const S = ALL[a], last = S.daily.at(-1), base = lastAt(S.daily, C, 'total');
+    const e0 = lastAt(E50, C, 'e50'), e1 = lastAt(E50, last.date, 'e50');
+    const ret = base ? last.total / base - 1 : null, eret = e0 && e1 ? e1 / e0 - 1 : null;
+    let pk = base || 0, dd = 0;
+    for (const r of S.daily) if (r.date >= C) { pk = Math.max(pk, r.total); if (pk > 0) dd = Math.max(dd, 1 - r.total / pk); }
+    return { ret, eret, x: ret != null && eret != null ? ret - eret : null, dd, last: last.date };
+  }
+  function e50Stats() {
+    const e0 = lastAt(E50, C, 'e50'), e1 = lastAt(E50, END, 'e50');
+    let pk = e0 || 0, dd = 0;
+    for (const r of E50) if (r.date >= C && r.date <= END) { pk = Math.max(pk, r.e50); dd = Math.max(dd, 1 - r.e50 / pk); }
+    return { ret: e0 && e1 ? e1 / e0 - 1 : null, dd };
+  }
+  const beat = st => st.x != null && r1(st.x) > 0;
+  const btTotal = S => S.summary.backtest?.total ?? null;
+
+  // 一句話＋總覽
+  function top() {
+    const st = started(), m = new Map(), dates = new Set();
+    for (const a of st) for (const r of ALL[a].daily) { dates.add(r.date); if (r.e50 > 0) m.set(r.date, r.e50); }
+    E50 = [...m.entries()].sort((p, q) => (p[0] < q[0] ? -1 : 1)).map(([date, e50]) => ({ date, e50 }));
+    C = st.map(a => ALL[a].daily[0].date).sort().at(-1);
+    END = st.map(a => ALL[a].lastDate).sort().at(-1);
+    DAYS = [...dates].filter(d => d > C && d <= END).length;
+    const ST = Object.fromEntries(st.map(a => [a, stats(a)])), E = e50Stats();
+
+    // 資料日期
+    const behind = st.filter(a => ALL[a].lastDate < END), upd = st.map(a => ALL[a].updated).sort().at(-1);
+    $('asof').textContent = `紀錄到 ${md(END)} 收盤（${tpe(upd)} 更新）${behind.length ? `；${behind.map(a => SHORT[a]).join('、')} 只到 ${md(behind.map(a => ALL[a].lastDate).sort()[0])}，等下一次資料更新` : ''}`;
+
+    // 一句話
+    const K = st.length, W = st.filter(a => beat(ST[a])).length, worst = st.slice().sort((p, q) => ST[q].dd - ST[p].dd)[0];
+    const more = K < ORDER.length ? `（另有 ${ORDER.length - K} 個還沒開始）` : '', same = st.every(a => ST[a].x == null || r1(ST[a].x) === 0);
+    const big = DAYS === 0 ? `${K} 個帳戶都從 ${md(C)} 收盤開始比，還沒有可以比的數字${more}。`
+      : `${same ? `${K} 個帳戶和 0050 都還差不多` : `${K} 個帳戶有 ${W} 個贏 0050`}${more}；${worst && ST[worst].dd >= 0.0005 ? `跌最多的是「${SHORT[worst]}」${ddTxt(ST[worst].dd)}` : '目前都還沒跌過'}。`;
+    const subs = [nextStep(st)];
+    if (DAYS < 60) subs.push(`從 ${md(C)} 收盤起才 ${DAYS} 個交易日，還太早下結論，三個月後看下面的「三個月後怎麼判斷」。`);
+    if ((Date.now() - Date.parse(upd)) / 36e5 > 80) subs.push('<b>已經超過 3 天沒有更新，可能是 GitHub 的排程沒有跑。</b>');
+    $('summary').innerHTML = `${esc(big)}${subs.map(t => `<span class="sub">${t}</span>`).join('')}`;
+    $('summary').classList.toggle('warn', (Date.now() - Date.parse(upd)) / 36e5 > 80);
+
+    // 總覽
+    const row = a => {
+      const name = `<a href="${urlOf(a)}">${SHORT[a]}</a><small>${a}</small>`;
+      if (!ALL[a]) return `<tr data-a="${a}"><td class="l">${name}</td><td colspan="3" class="l wait">還沒開始記錄</td></tr>`;
+      const s = ST[a];
+      return `<tr data-a="${a}"><td class="l">${name}</td><td class="${c1(s.ret)}">${pc(s.ret)}</td><td class="${c1(s.x)}">${pp(s.x)}</td><td>${ddTxt(s.dd)}</td></tr>`;
+    };
+    table($('overview'), [['帳戶', 'l'], ['報酬'], ['比 0050'], ['最大跌幅']], [
+      '<tr class="grp"><td colspan="4">整個帳戶（0050 大盤開關＋個股，數字是兩部分的比例）</td></tr>', ...GROUPS.whole.map(row),
+      '<tr class="grp"><td colspan="4">只有個股部分</td></tr>', ...GROUPS.stock.map(row),
+      `<tr class="base"><td class="l">0050 一直抱著<small>含股利</small></td><td>${pc(E.ret)}</td><td>—</td><td>${ddTxt(E.dd)}</td></tr>`,
+    ]);
+    $('overviewNote').textContent = `全部從 ${md(C)} 收盤起算（最晚開始記錄的帳戶從那天開始），用報酬率比，不管起始金額。「比 0050」＝同一段期間比 0050 一直抱著多賺（＋）或少賺（−）幾個百分點。點一列，下面就換成那個帳戶的細節。`;
+
+    judge(ST);
+  }
+
+  function nextStep(st) {
+    const nd = st.map(a => ALL[a].summary.nextDay).filter(Boolean).sort().at(-1);
+    const acts = st.map(a => {
+      const p = ALL[a].orders.filter(o => o.status === 'pending'); if (!p.length) return null;
+      const s = p.filter(o => o.side === 'sell').length, b = p.filter(o => o.side === 'buy').length;
+      return `${SHORT[a]} ${[s && `賣 ${s} 檔`, b && `買 ${b} 檔`].filter(Boolean).join('、')}`;
+    }).filter(Boolean);
+    const out = [acts.length ? `下一個交易日（${md(nd)}）：${acts.join('；')}。` : `下一個交易日（${md(nd)}）都不用動作。`];
+    const rev = st.filter(a => ALL[a].config.strategy?.mode === 'revmom').map(a => ALL[a]);
+    const first = rev.filter(S => S.startDate > S.lastDate).map(S => S.startDate).sort()[0];
+    if (first) out.push(`月營收的帳戶 ${md(first)} 中午第一次換股。`);
+    else if (rev.length) {
+      const S = rev[0], L = S.lastDate, mon = L.slice(0, 7);
+      const done = S.orders.some(o => o.pot === 'strong' && (o.side === 'buy' || o.reason === 'rebal') && (o.signalDate || o.execDate) >= `${mon}-11`);
+      const nm = done ? new Date(Date.UTC(+L.slice(0, 4), +L.slice(5, 7), 1)).toISOString().slice(0, 7) : mon;
+      out.push(`下次月營收換股：${Number(nm.slice(5, 7))}/11 以後第一個交易日收盤排單，隔天中午成交。`);
     }
-    return S;
+    const g = st.map(a => ALL[a]).find(S => S.summary.start.etf);
+    if (g) out.push(`0050 部分目前${g.summary.etf.want ? '持有' : '是現金（加權指數在季線下）'}。`);
+    return out.join('');
   }
 
-  // 各版本的強勢股部分並排：各自從開始記錄算，另外用最晚開始的那天當共同起點
-  function compare(all) {
-    totals(all);
-    const list = Object.entries(all).filter(([a, S]) => S && STRONG3.includes(a));
-    if (list.length < 2) return;
-    const strongAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.strong; } return v; };
-    const common = list.map(([, S]) => S.initDate).sort().at(-1);
-    const LABEL = { main: 'v3.1：近 60 日漲幅排名', foreign: '外資排名版：外資近 20 日買超排名', revmom: '月營收動能版：每月 11 日後換股', basket: '個股籃：4 種選股各 1/4' };
-    const row = (a, S) => {
-      const s = S.summary, c = S.config.strongCapital, p = s.paper.strong, b = s.backtest?.strong ?? null, c0 = strongAt(S, common);
-      const buys = S.orders.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').length;
-      return `<tr><td class="l">${a === ACCT ? `<b>${LABEL[a]}</b>` : `<a href="paper.html${a === 'main' ? '' : `?a=${a}`}">${LABEL[a]}</a>`}</td><td>${md(S.startDate)}</td><td>${n0(c)}</td><td>${n0(p)}</td><td class="${cls(p - c)}">${sp((p / c - 1) * 100)}</td>
-        <td class="${b == null ? '' : cls(b - c)}">${b == null ? '—' : sp((b / c - 1) * 100)}</td><td class="${c0 ? cls(p - c0) : ''}">${c0 ? sp((p / c0 - 1) * 100) : '—'}</td><td>${s.holdings.length}</td><td>${buys}</td></tr>`;
-    };
-    table($('compare'), [['', 'l'], ['第一筆成交'], ['起始'], ['現在'], ['報酬'], ['回測同期'], [`從 ${md(common)} 收盤起`], ['持有檔數'], ['買進筆數']], list.map(([a, S]) => row(a, S)));
-    $('compareNote').textContent = `v3.1 只算帳戶裡的強勢股部分（起始 ${n0(all.main?.config.strongCapital)}），不含 0050。外資排名版和 v3.1 只差排名方式；月營收動能版是另一套規則（每月換一次股、最多 10 檔、不看大盤）；個股籃是 3 種營收排名加外資排名版各 1/4，起始 100 萬，看報酬率比較。筆數少的時候差多少都不代表什麼，要看幾個月。`;
-    $('compareCard').hidden = false;
+  // 三個月後怎麼判斷
+  function judge(ST) {
+    const revS = ALL.revmom || ALL.mix82 || ALL.mix73;
+    const nReb = revS ? new Set(revS.orders.filter(o => o.pot === 'strong' && !o.retryOf && (o.side === 'buy' || o.reason === 'rebal') && o.status !== 'pending').map(o => o.signalDate || o.execDate)).size : 0;
+    const early = DAYS < 60 || nReb < 3;
+    $('judgeLine').innerHTML = early
+      ? `<b>還太早</b>：從 ${md(C)} 收盤起 ${DAYS} 個交易日（要 60 個）、月營收換股 ${nReb} 次（要 3 次）。下面先照現在的數字打勾，到時候才算數。`
+      : `可以開始看了：已經 ${DAYS} 個交易日、月營收換股 ${nReb} 次。`;
+    const rows = ORDER.map(a => {
+      const name = `<a href="${urlOf(a)}">${SHORT[a]}</a>`;
+      if (!ALL[a]) return `<tr data-a="${a}"><td class="l">${name}</td><td colspan="3" class="wait">還沒開始</td></tr>`;
+      const S = ALL[a], s = S.summary, b = btTotal(S), st = ST[a];
+      const gap = b == null ? null : Math.abs(s.paper.total - b) / s.start.total;
+      const rule = gap == null ? '<td class="wait" title="第一筆成交以後才能比">—</td>' : gap < 0.02 ? '<td class="ok">✓</td>' : `<td class="no">差 ${(gap * 100).toFixed(1)}%</td>`;
+      const ddOk = st.dd * 100 <= REFDD[a] ? '<td class="ok">✓</td>' : `<td class="no" title="目前最大跌幅 ${ddTxt(st.dd)}">超過 ${REFDD[a]}%</td>`;
+      const win = st.x == null ? '<td class="wait">—</td>' : beat(st) ? '<td class="ok">✓</td>' : r1(st.x) === 0 ? '<td class="wait">一樣</td>' : '<td class="no">✗</td>';
+      return `<tr data-a="${a}"><td class="l">${name}</td>${rule}${ddOk}${win}</tr>`;
+    });
+    table($('judge'), [['帳戶', 'l'], ['照規則跑'], ['跌幅正常'], ['贏 0050']], rows);
+    $('judge').classList.toggle('dim', early);
+    $('judgeNote').textContent = '照規則跑＝模擬帳戶和「照回測應該是」差不到起始資金的 2%（第一筆成交以前是 —）；跌幅正常＝上面總覽的最大跌幅，沒超過研究裡的回測最大跌幅（寫在每個帳戶的規則裡）；贏 0050＝上面總覽的「比 0050」大於 0。三格都 ✓ 才算「十分成功」的候選；真的要拿來下單，還要先做小金額階段（金額上限、停止開關、不重複下單、手機通知）。';
   }
 
-  // 整個帳戶（0050＋個股）並排：v3.1 帳戶、兩個月營收動能比例與大盤開關 50%＋個股籃 50%，各自從開始記錄算，另外用最晚開始的那天當共同起點
-  function totals(all) {
-    const list = TOTALS.map(a => [a, all[a]]).filter(([, S]) => S);
-    if (list.length < 2) return;
-    const totalAt = (S, d) => { let v = null; for (const r of S.daily) { if (r.date > d) break; v = r.total; } return v; };
-    const common = list.map(([, S]) => S.initDate).sort().at(-1);
-    const LABEL = { main: '大盤開關 80%＋強勢股 v3.1 20%', mix82: '大盤開關 80%＋月營收動能 20%', mix73: '大盤開關 70%＋月營收動能 30%', basket55: '大盤開關 50%＋個股籃 50%' };
-    const row = (a, S) => {
-      const s = S.summary, c = s.start.total, p = s.paper.total, b = s.backtest?.total ?? null, c0 = totalAt(S, common);
-      return `<tr><td class="l">${a === ACCT ? `<b>${LABEL[a]}</b>` : `<a href="paper.html${a === 'main' ? '' : `?a=${a}`}">${LABEL[a]}</a>`}</td><td>${n0(c)}</td><td>${n0(p)}</td><td class="${cls(p - c)}">${sp((p / c - 1) * 100)}</td>
-        <td class="${b == null ? '' : cls(b - c)}">${b == null ? '—' : sp((b / c - 1) * 100)}</td><td class="${c0 ? cls(p - c0) : ''}">${c0 ? sp((p / c0 - 1) * 100) : '—'}</td><td>${s.etf.want ? '持有 0050' : '現金'}</td><td>${s.holdings.length}</td></tr>`;
-    };
-    table($('totals'), [['', 'l'], ['起始'], ['現在'], ['報酬'], ['回測同期'], [`從 ${md(common)} 收盤起`], ['0050 部分'], ['個股檔數']], list.map(([a, S]) => row(a, S)));
-    $('totalNote').textContent = '這幾個帳戶的 0050 部分規則相同，差別只在個股部分用哪套規則、放幾成。月營收動能每月 11 日以後才換股，剛開始的幾週個股部分大多是現金。筆數少的時候差多少都不代表什麼。';
-    $('totalCard').hidden = false;
+  // 一張圖畫一組帳戶：同一天（C）收盤＝100
+  function trend() {
+    for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.g === GROUP));
+    const el = $('trend'), mem = GROUPS[GROUP].filter(a => ALL[a]?.daily?.length);
+    const dates = [...new Set(mem.flatMap(a => ALL[a].daily.map(r => r.date)))].filter(d => d >= C && d <= END).sort();
+    $('trendNote').textContent = `${GROUP === 'whole' ? '整個帳戶 4 個' : '只有個股部分 3 個'}，加上 0050 一直抱著（虛線，含股利）。${md(C)} 收盤都當成 100，線越高賺越多；點上面的按鈕換另一組。`;
+    if (dates.length < 2) { el.innerHTML = `<p class="empty">同一天起算以後要有兩個交易日才畫得出來（目前只有 ${md(C)}）。</p>`; return; }
+    const e0 = lastAt(E50, C, 'e50');
+    const series = mem.map(a => { const S = ALL[a], b = lastAt(S.daily, C, 'total'); return { a, name: LINE[a], color: COLOR[a], w: a === ACCT ? 3 : 2, pts: dates.map(d => (d > S.lastDate || !b ? null : lastAt(S.daily, d, 'total') / b * 100)) }; });
+    series.push({ a: 'e50', name: '0050 抱著', color: 'var(--text-2)', w: 2, dash: true, pts: dates.map(d => { const v = lastAt(E50, d, 'e50'); return v && e0 ? v / e0 * 100 : null; }) });
+    const W = Math.max(300, Math.min(760, Math.round(el.clientWidth) || 640)), H = W < 500 ? 220 : 250, x0 = 38, x1 = W - 112, yT = 12, yB = H - 30;
+    const vals = series.flatMap(s => s.pts.filter(v => v != null));
+    let lo = Math.min(100, ...vals), hi = Math.max(100, ...vals);
+    if (hi - lo < 2) { const mid = (hi + lo) / 2; lo = mid - 1; hi = mid + 1; }
+    const padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+    const x = k => x0 + (k / (dates.length - 1)) * (x1 - x0), y = v => yB - ((v - lo) / (hi - lo)) * (yB - yT);
+    const path = s => s.pts.map((v, k) => (v == null ? '' : `${k && s.pts[k - 1] != null ? 'L' : 'M'}${x(k).toFixed(1)},${y(v).toFixed(1)}`)).join('');
+    const ends = series.map(s => { let k = s.pts.length - 1; while (k >= 0 && s.pts[k] == null) k--; return k < 0 ? null : { s, k, y: y(s.pts[k]) }; }).filter(Boolean).sort((p, q) => p.y - q.y);
+    const GAP = 16;
+    ends.forEach((e, i) => { e.ly = Math.max(e.y, i ? ends[i - 1].ly + GAP : yT + 4); });
+    for (let i = ends.length - 1; i >= 0; i--) ends[i].ly = Math.min(ends[i].ly, i === ends.length - 1 ? yB + 6 : ends[i + 1].ly - GAP);
+    const yl = [hi - padv, 100, lo + padv].filter((v, i, arr) => i === 1 || Math.abs(y(v) - y(100)) > 14);
+    el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="各帳戶從 ${md(C)} 起算的走勢">`
+      + `<line x1="${x0}" y1="${y(100).toFixed(1)}" x2="${x1}" y2="${y(100).toFixed(1)}" stroke="var(--line)"/>`
+      + yl.map(v => `<text x="${x0 - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v === 100 ? '100' : v.toFixed(1)}</text>`).join('')
+      + series.slice().reverse().map(s => `<path d="${path(s)}" fill="none" stroke="${s.color}" stroke-width="${s.w}"${s.dash ? ' stroke-dasharray="5 4"' : ''} stroke-linejoin="round" stroke-linecap="round"/>`).join('')
+      + ends.map(e => `<line x1="${(x(e.k) + 2).toFixed(1)}" y1="${e.y.toFixed(1)}" x2="${x1 + 8}" y2="${e.ly.toFixed(1)}" stroke="${e.s.color}" stroke-width="1"/><text class="lab" x="${x1 + 11}" y="${(e.ly + 4.5).toFixed(1)}" style="fill:${e.s.color}"${e.s.w === 3 ? ' font-weight="700"' : ''}>${esc(e.s.name)}</text>`).join('')
+      + `<text x="${x0}" y="${H - 8}">${md(dates[0])}</text><text x="${x1}" y="${H - 8}" text-anchor="end">${md(dates.at(-1))}</text></svg>`;
   }
+
   // 月營收動能健康檢查（月營收動能版與兩個比例帳戶的個股部分）：每次換股到下次換股比 0050 多賺多少、換股日漲停買不到幾檔、離停用門檻多遠。
   // 期間＝換股成交日前一個交易日收盤 → 下一次換股成交日前一個交易日收盤（最後一段到最新收盤，算進行中）；0050 用每天紀錄的含息價（e50）。
   // 回測參考（2019/03～2026/12、成交值前 250 名、11 日後換股、換股隔天中午到下次換股隔天中午、不含停損）：
@@ -232,7 +386,7 @@
     else if (closed.length < REF.warnN) line = `已完成 ${closed.length} 次換股${per.at(-1)?.open ? '（另有 1 次進行中）' : ''}。次數太少，看不出好壞：${REF.warnN} 次以後才看「注意」、${REF.stopN} 次以後才看「停用」。`;
     else line = `正常：最近 ${REF.warnN} 次換股平均每次比 0050 多 ${sp(m12 * 100, 1)}${m24 != null ? `，最近 ${REF.stopN} 次 ${sp(m24 * 100, 1)}` : ''}。`;
     $('healthLine').innerHTML = line;
-    if (/停用門檻<\/b>|注意<\/b>/.test(line)) $('healthLine').classList.add('summary', 'warn');
+    if (/停用門檻<\/b>|注意<\/b>/.test(line)) { $('healthLine').classList.add('summary', 'warn'); $('healthWarn').innerHTML = `月營收動能健康檢查：${line}`; $('healthWarn').hidden = false; }
 
     $('healthKpis').innerHTML = !per.length ? '' : [
       ['開始以來比 0050', s0 != null && e0 != null ? `<span class="${cls(s0 - e0)}">${sp((s0 - e0) * 100, 1)}</span>` : '—', s0 != null ? `月營收動能 ${sp(s0 * 100, 1)}，0050 ${e0 != null ? sp(e0 * 100, 1) : '—'}（${md(D[first.a].date)} 收盤起）` : ''],
@@ -256,33 +410,51 @@
       + (noBench ? ' 0050 對照價從下一次更新開始記錄，之前的列先空白。' : '');
     $('healthCard').hidden = false;
   }
+
+  function showRules(a) {
+    for (const id of ['rulesMain', 'rulesRevmom', 'rulesMix', 'rulesBasket', 'rulesBasket55', 'rulesForeign']) $(id).hidden = true;
+    $('revOnly').hidden = false; $('basketMoney').hidden = false;
+    if (a === 'main') { $('rulesMain').hidden = false; return; }
+    $(a === 'foreign' ? 'rulesForeign' : 'rulesRevmom').hidden = false;
+    if (a === 'basket' || a === 'basket55') { $('rulesBasket').hidden = false; $('revOnly').hidden = true; }
+    if (a === 'basket55') { $('rulesBasket55').hidden = false; $('basketMoney').hidden = true; }
+    if (MIX.includes(a)) { $('rulesMix').hidden = false; $('revOnly').hidden = true; }
+  }
+
+  // 下面的帳戶細節
+  function detail(a) {
+    ACCT = a;
+    document.title = a === 'main' ? '模擬下單紀錄' : `模擬下單紀錄：${NAMES[a]}`;
+    $('dName').innerHTML = `${esc(NAMES[a])}<small>${a}</small>`;
+    for (const tr of document.querySelectorAll('tr[data-a]')) tr.classList.toggle('on', tr.dataset.a === a);
+    showRules(a);
+    $('rules3').innerHTML = RULES3[a].map(t => `<li>${t}</li>`).join('');
+    $('healthCard').hidden = true; $('healthWarn').hidden = true; $('healthLine').className = 'empty';
+    const S = ALL[a];
+    $('dTop').hidden = $('dMore').hidden = !S; $('dEmpty').hidden = !!S;
+    if (!S) {
+      const run = RUNS[a];
+      $('dEmpty').textContent = `${NAMES[a]}還沒開始記錄。${run?.notes?.[0] ? `最近一次（${tpe(run.at)}）：${run.notes[0]}` : '第一次執行完成後才會出現。'}`;
+      return;
+    }
+    render(S); health(S);
+  }
+
   function render(S) {
     const s = S.summary, start = s.start.total, pend = S.orders.filter(o => o.status === 'pending');
     $('csvLink').href = `https://github.com/${host}/${repo}/blob/main/${DIRS[ACCT]}/orders.csv`;
-    const age = (Date.now() - Date.parse(S.updated)) / 36e5;
-    const parts = [];
+
+    // 下一個交易日要做什麼
+    const g = s.etf.gate, sub = [`紀錄到 ${md(s.asOf)} 收盤（${tpe(S.updated)} 更新）`];
+    let head;
     if (pend.length) {
       const sells = pend.filter(o => o.side === 'sell').length, buys = pend.filter(o => o.side === 'buy').length;
-      parts.push(`<b>${md(s.nextDay)}：${[sells && `賣 ${sells} 檔`, buys && `買 ${buys} 檔`].filter(Boolean).join('、')}</b>`);
-    } else parts.push(`<b>${md(s.nextDay)}：沒有模擬單，不用動作</b>`);
-    parts.push(`紀錄到 ${md(s.asOf)} 收盤（${tpe(S.updated)} 更新）`);
-    if (S.lastDate < S.startDate || S.daily.length < 2) parts.push(S.etfStart && S.etfStart < S.startDate ? `0050 部分 ${md(S.etfStart)} 開盤開始，個股部分 ${md(S.startDate)} 第一次換股` : `${md(S.startDate)} 開始第一筆模擬成交`);
-    $('headline').innerHTML = parts.join('　·　');
-    if (age > 80) $('headline').classList.add('warn'), $('headline').insertAdjacentHTML('beforeend', '<br>已經超過 3 天沒有更新，可能是 GitHub 的排程沒有跑。');
-
-    const bt = s.backtest, diff = bt ? s.paper.total - bt.total : null;
-    const sl = s.slippage;
-    $('kpis').innerHTML = [
-      ['模擬帳戶', n0(s.paper.total), `<span class="${cls(s.paper.total - start)}">${sp((s.paper.total / start - 1) * 100)}</span>，起始 ${n0(start)}`],
-      ['回測同一段期間', bt ? n0(bt.total) : '—', bt ? `<span class="${cls(bt.total - start)}">${sp((bt.total / start - 1) * 100)}</span>` : '第一筆成交後才有'],
-      ['和回測差', diff == null ? '—' : `<span class="${cls(diff)}">${diff > 0 ? '+' : ''}${n0(diff)}</span>`, diff == null ? '' : `占起始資金 ${sp(diff / start * 100)}`],
-      ['中午實際價 vs 回測估計', sl.count ? sp(sl.avgPct) : '—', sl.count ? `平均，${sl.count} 筆（正數＝比回測差）${sl.estimated ? `；${sl.estimated} 筆只有估計價` : ''}` : '還沒有強勢股成交'],
-      ['事後補記的單', String(s.late), s.late ? '排程沒準時跑的次數' : '目前都準時'],
-    ].map(([k, v, t]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${t}</div></div>`).join('');
-
-    // 下一個交易日
-    $('nextTitle').textContent = `${md(s.nextDay)} 的模擬單`;
-    if (!pend.length) $('next').innerHTML = '<p class="empty">沒有要買賣的股票。</p>';
+      head = `<b>下一個交易日（${md(s.nextDay)}）：${[sells && `賣 ${sells} 檔`, buys && `買 ${buys} 檔`].filter(Boolean).join('、')}</b>`;
+    } else head = `<b>下一個交易日（${md(s.nextDay)}）不用動作。</b>`;
+    if (S.lastDate < S.startDate || S.daily.length < 2) sub.push(S.etfStart && S.etfStart < S.startDate ? `0050 部分 ${md(S.etfStart)} 開盤開始，個股部分 ${md(S.startDate)} 第一次換股` : `${md(S.startDate)} 開始第一筆模擬成交`);
+    if (s.start.etf) sub.push(`0050 部分目前${s.etf.want ? '持有' : '是現金'}${g ? `（${md(g.date)} 加權指數 ${px(g.close)}、季線 ${px(g.ma)}）` : ''}，每週最後一個交易日收盤再看一次`);
+    $('nextHead').innerHTML = `${head}<br><span class="muted" style="font-size:13.5px">${sub.join('；')}。</span>`;
+    if (!pend.length) $('next').innerHTML = '';
     else {
       const key = o => `${o.execDate}${o.when === 'open' ? '09' : '12'}${o.side === 'sell' ? 0 : 1}${o.id}`;
       const rows = pend.sort((a, b) => (key(a) < key(b) ? -1 : 1)).map(o => `<tr>
@@ -290,28 +462,38 @@
         <td class="l ${o.side === 'buy' ? 'up' : 'down'}">${o.side === 'buy' ? '買' : '賣'}</td><td class="l">${esc(o.name)} ${esc(o.id)}</td>
         <td>${o.side === 'buy' ? `約 ${n0(o.planShares)} 股（${n0(o.budget)} 元）` : `${n0(o.shares ?? o.planShares)} 股`}</td>
         <td>${px(o.prevClose)}</td><td class="wrap">${esc(o.why)}</td><td class="l">${tpe(o.createdAt)}${o.late ? '<span class="tag bad">事後補記</span>' : ''}</td></tr>`);
-      $('next').innerHTML = `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">時間</th><th class="l">類別</th><th class="l">買賣</th><th class="l">股票</th><th>數量</th><th>前一天收盤</th><th class="l">原因</th><th class="l">單子存檔</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
-        + (s.match && s.match.nextSame != null ? `<p class="empty">強勢股的單和回測${s.match.nextSame ? '一樣' : '<b>不一樣</b>（模擬帳戶的持股已經和回測分岔）'}。股數用前一天收盤估計，實際以 12:00 的價格換算。</p>` : '<p class="empty">股數用前一天收盤估計，實際以成交價換算。</p>');
+      $('next').innerHTML = `<div class="table-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th class="l">時間</th><th class="l">類別</th><th class="l">買賣</th><th class="l">股票</th><th>數量</th><th>前一天收盤</th><th class="l">原因</th><th class="l">單子存檔</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+        + (s.match && s.match.nextSame != null ? `<p class="empty">個股的單和照回測應該下的${s.match.nextSame ? '一樣' : '<b>不一樣</b>（模擬帳戶的持股已經和回測分岔）'}。股數用前一天收盤估計，實際以 12:00 的價格換算。</p>` : '<p class="empty">股數用前一天收盤估計，實際以成交價換算。</p>');
     }
 
     // 持股
     const hold = [];
-    const g = s.etf.gate;
     if (s.etf.shares > 0) hold.push(`<tr><td class="l">0050 元大台灣50</td><td>${n0(s.etf.shares)}</td><td>${md(s.etf.buyDate)}</td><td>${px(s.etf.buyPx)}</td><td>—</td><td>${n0(s.etf.value - s.etf.cash)}</td><td>—</td><td class="l">${g ? `指數 ${px(g.close)}，季線 ${px(g.ma)}（${md(g.date)}）` : ''}</td></tr>`);
     for (const h of s.holdings) hold.push(`<tr><td class="l">${esc(h.name)} ${esc(h.id)}${h.sleeve ? `<span class="tag">${esc(h.sleeve)}</span>` : ''}</td><td>${n0(h.shares)}</td><td>${md(h.buyDate)}</td><td>${px(h.buyPx)}</td><td>${px(h.lastPx)}</td><td>${n0(h.value)}</td><td class="${cls(h.retPct)}">${sp(h.retPct)}</td><td class="l">停損價 ${px(h.stopPx)}${h.selling ? '<span class="tag bad">明天賣</span>' : ''}</td></tr>`);
+    $('holdSum').textContent = hold.length ? `目前持有（${hold.length} 檔）` : '目前持有（全是現金）';
     $('holdings').innerHTML = (hold.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>股數</th><th>買進日</th><th>買價</th><th>收盤</th><th>市值</th><th>報酬（含成本）</th><th class="l">備註</th></tr></thead><tbody>${hold.join('')}</tbody></table></div>` : '<p class="empty">目前全是現金。</p>')
-      + (s.start.etf ? `<p class="empty">現金：0050 部分 ${n0(s.etf.cash)} 元，強勢股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關目前是「${s.etf.want ? '持有 0050' : '保留現金'}」。</p>`
+      + (s.start.etf ? `<p class="empty">現金：0050 部分 ${n0(s.etf.cash)} 元，個股部分 ${n0(S.daily.at(-1).strongCash)} 元。大盤開關目前是「${s.etf.want ? '持有 0050' : '保留現金'}」。</p>`
         : `<p class="empty">現金 ${n0(S.daily.at(-1).strongCash)} 元。</p>`);
 
-    // 帳戶 vs 回測
+    // 程式有沒有照規則跑
+    const bt = s.backtest, btT = btTotal(S), diff = btT == null ? null : s.paper.total - btT, sl = s.slippage;
+    $('checkSum').innerHTML = `程式有沒有照規則跑 <span class="muted">· ${diff == null ? '第一筆成交以後才能比' : `和照回測應該是差 ${sp(diff / start * 100, 1)}${Math.abs(diff / start) < 0.02 ? '，正常' : ''}`}${s.late ? `；事後補記 ${s.late} 次` : ''}</span>`;
+    $('kpis').innerHTML = [
+      ['模擬帳戶', n0(s.paper.total), `<span class="${cls(s.paper.total - start)}">${sp((s.paper.total / start - 1) * 100)}</span>，起始 ${n0(start)}`],
+      ['照回測應該是', btT != null ? n0(btT) : '—', btT != null ? `<span class="${cls(btT - start)}">${sp((btT / start - 1) * 100)}</span>` : '第一筆成交以後才有'],
+      ['和回測差', diff == null ? '—' : `<span class="${cls(diff)}">${diff > 0 ? '+' : ''}${n0(diff)}</span>`, diff == null ? '' : `占起始資金 ${sp(diff / start * 100)}`],
+      ['中午價比預期', sl.count ? sp(sl.avgPct) : '—', sl.count ? `平均，${sl.count} 筆（＋＝買得比較貴或賣得比較便宜）${sl.estimated ? `；${sl.estimated} 筆只有估計價` : ''}` : '還沒有個股成交'],
+      ['事後補記的單', String(s.late), s.late ? '排程沒準時跑的次數' : '目前都準時'],
+    ].map(([k, v, t]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${t}</div></div>`).join('');
+
     const btd = new Map((S.backtest?.daily || []).map(d => [d.date, d]));
     chart(S.daily.map(d => ({ date: d.date, paper: d.total, bt: btd.get(d.date)?.total ?? null })));
     const potRow = (name, a, p, b) => `<tr><td class="l">${name}</td><td>${n0(a)}</td><td>${n0(p)}</td><td class="${cls(p - a)}">${sp((p / a - 1) * 100)}</td><td>${b == null ? '—' : n0(b)}</td><td class="${b == null ? '' : cls(b - a)}">${b == null ? '—' : sp((b / a - 1) * 100)}</td><td class="${b == null ? '' : cls(p - b)}">${b == null ? '—' : `${p - b > 0 ? '+' : ''}${n0(p - b)}`}</td></tr>`;
-    table($('pots'), [['', 'l'], ['起始'], ['模擬帳戶'], ['報酬'], ['回測'], ['回測報酬'], ['差距']], [
-      s.start.etf ? potRow('0050 大盤開關', s.start.etf, s.paper.etf, bt?.etf) : '',
+    table($('pots'), [['', 'l'], ['起始'], ['模擬帳戶'], ['報酬'], ['照回測'], ['照回測的報酬'], ['差距']], [
+      s.start.etf ? potRow('0050 大盤開關', s.start.etf, s.paper.etf, bt?.etf ?? null) : '',
       ...(S.sleeves || []).map(m => potRow(m.started ? m.label : `${m.label}（還沒開始，先算現金）`, m.capital, m.paper, m.backtest)),
-      s.start.strong && !S.sleeves ? potRow(S.config.strategy?.mode === 'revmom' ? '月營收動能' : S.config.strategy?.rankBy === 'foreign20' ? '外資排名版' : '強勢股輪動', s.start.strong, s.paper.strong, bt?.strong) : '',
-      potRow('合計', start, s.paper.total, bt?.total),
+      s.start.strong && !S.sleeves ? potRow(S.config.strategy?.mode === 'revmom' ? '月營收動能' : S.config.strategy?.rankBy === 'foreign20' ? '外資排名版' : '強勢股輪動', s.start.strong, s.paper.strong, bt?.strong ?? null) : '',
+      potRow('合計', start, s.paper.total, btT),
     ]);
 
     // 每月小結
@@ -325,9 +507,10 @@
     }
     const mrows = [...months.entries()].reverse().map(([k, m]) => {
       const real = m.orders.filter(o => o.pot === 'strong' && !o.est && o.diffPct != null), avg = real.length ? real.reduce((x, o) => x + o.diffPct, 0) / real.length : null;
-      return `<tr><td class="l">${k}</td><td>${m.days.size}</td><td>${m.orders.length}</td><td>${avg == null ? '—' : sp(avg)}</td><td>${m.late || ''}</td><td>${n0(m.end.total)}</td><td>${m.bt ? n0(m.bt.total) : '—'}</td><td class="${m.bt ? cls(m.end.total - m.bt.total) : ''}">${m.bt ? n0(m.end.total - m.bt.total) : '—'}</td></tr>`;
+      const b = m.bt?.total ?? null;
+      return `<tr><td class="l">${k}</td><td>${m.days.size}</td><td>${m.orders.length}</td><td>${avg == null ? '—' : sp(avg)}</td><td>${m.late || ''}</td><td>${n0(m.end.total)}</td><td>${b != null ? n0(b) : '—'}</td><td class="${b != null ? cls(m.end.total - b) : ''}">${b != null ? n0(m.end.total - b) : '—'}</td></tr>`;
     });
-    table($('monthly'), [['月份', 'l'], ['動手天數'], ['成交筆數'], ['強勢股平均價差'], ['事後補記'], ['月底模擬帳戶'], ['月底回測'], ['差距']], mrows);
+    table($('monthly'), [['月份', 'l'], ['動手天數'], ['成交筆數'], ['中午價比預期'], ['事後補記'], ['月底模擬帳戶'], ['月底照回測'], ['差距']], mrows);
 
     // 每一張單
     const orows = S.orders.slice().reverse().map(o => `<tr>
@@ -339,36 +522,54 @@
       <td>${px(o.btPx)}</td><td>${o.pot === 'strong' && o.diffPct != null ? sp(o.diffPct) : o.noonPx ? `中午 ${px(o.noonPx)}` : '—'}</td>
       <td class="${cls(o.retPct)}">${o.retPct != null ? sp(o.retPct) : ''}</td>
       <td class="l">${tpe(o.createdAt)}${o.late ? '<span class="tag bad">事後補記</span>' : ''}</td><td class="wrap">${esc(o.why)}</td></tr>`);
-    table($('orders'), [['預定', 'l'], ['類別', 'l'], ['買賣', 'l'], ['股票', 'l'], ['結果', 'l'], ['股數'], ['成交價'], ['回測假設價'], ['價差'], ['這筆報酬'], ['單子存檔', 'l'], ['原因', 'l']], orows.length ? orows : ['<tr><td class="l" colspan="12">還沒有模擬單。</td></tr>']);
+    table($('orders'), [['預定', 'l'], ['類別', 'l'], ['買賣', 'l'], ['股票', 'l'], ['結果', 'l'], ['股數'], ['成交價'], ['預期價'], ['中午價比預期'], ['這筆報酬'], ['單子存檔', 'l'], ['原因', 'l']], orows.length ? orows : ['<tr><td class="l" colspan="12">還沒有模擬單。</td></tr>']);
 
-    // 回測同期的交易
-    const B = S.backtest;
-    if (!B) $('btTrades').innerHTML = '<p class="empty">第一個模擬成交日之後才能比較。</p>';
+    // 照回測應該做的交易
+    const B = S.backtest, m = s.match;
+    if (!B || !m) $('btTrades').innerHTML = '<p class="empty">第一個模擬成交日以後才能比較。</p>';
     else {
       const paper = new Set(S.orders.filter(o => o.pot === 'strong' && o.side === 'buy' && o.status === 'filled').map(o => `${o.id}@${o.fillDate}`));
       const trs = B.trades.slice().reverse().map(x => `<tr><td class="l">${esc(x.name)} ${esc(x.id)}${x.sleeve ? `<span class="tag">${esc(x.sleeve)}</span>` : ''}</td><td>${md(x.buyDate)}</td><td>${px(x.buyPx)}</td><td>${x.sellDate ? md(x.sellDate) : '—'}</td><td>${x.sellPx != null ? px(x.sellPx) : px(x.lastPx)}</td><td class="${cls(x.retPct)}">${sp(x.retPct)}</td><td class="l">${esc(x.why)}</td><td class="l">${paper.has(`${x.id}@${x.buyDate}`) ? '一樣' : '<b>模擬帳戶沒買</b>'}</td></tr>`);
-      const m = s.match, sw = B.etfSwitches.map(w => `${md(w.date)} ${w.action === 'buy' ? '買' : '賣'} ${px(w.px)}`).join('、');
-      $('btTrades').innerHTML = `<p class="empty">回測從 ${md(B.startDate)} 起買進 ${m.backtestBuys} 次，模擬帳戶買進 ${m.paperBuys} 次，同一天買同一檔 ${m.same} 次${m.onlyPaper.length ? `；回測沒有、模擬帳戶有：${m.onlyPaper.map(esc).join('、')}` : ''}。0050：${sw || '這段期間沒有換手'}。</p>`
+      const sw = (B.etfSwitches || []).map(w => `${md(w.date)} ${w.action === 'buy' ? '買' : '賣'} ${px(w.px)}`).join('、');
+      $('btTrades').innerHTML = `<p class="empty">照回測從 ${md(B.startDate)} 起買進 ${m.backtestBuys} 次，模擬帳戶買進 ${m.paperBuys} 次，同一天買同一檔 ${m.same} 次${m.onlyPaper.length ? `；回測沒有、模擬帳戶有：${m.onlyPaper.map(esc).join('、')}` : ''}。0050：${sw || '這段期間沒有換手'}。</p>`
         + (trs.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="l">股票</th><th>買進</th><th>買價</th><th>賣出</th><th>賣價／現價</th><th>報酬</th><th class="l">結果</th><th class="l">模擬帳戶</th></tr></thead><tbody>${trs.join('')}</tbody></table></div>` : '');
     }
   }
 
   function chart(rows) {
     const el = $('chart'), pts = rows.filter(r => r.paper > 0);
-    if (pts.length < 2) { el.innerHTML = ''; $('legend').innerHTML = ''; return; }
+    if (pts.length < 2) { el.innerHTML = '<p class="empty">要有兩個交易日以上才畫得出來。</p>'; $('legend').innerHTML = ''; return; }
     const W = 1000, H = 180, pad = 6, vals = pts.flatMap(r => [r.paper, r.bt].filter(v => v > 0));
     const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
     const x = k => pad + (k / (pts.length - 1)) * (W - 2 * pad), y = v => H - pad - ((v - lo) / span) * (H - 2 * pad);
     const line = key => pts.map((r, k) => (r[key] > 0 ? `${k && pts[k - 1][key] > 0 ? 'L' : 'M'}${x(k).toFixed(1)},${y(r[key]).toFixed(1)}` : '')).join('');
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="模擬帳戶與回測的資產變化"><path d="${line('bt')}" fill="none" stroke="var(--series-2)" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="${line('paper')}" fill="none" stroke="var(--series-1)" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
-    $('legend').innerHTML = `<span><i style="background:var(--series-1)"></i>模擬帳戶</span><span><i style="background:var(--series-2)"></i>回測同期</span><span class="muted">${md(pts[0].date)} → ${md(pts.at(-1).date)}，${n0(lo)}～${n0(hi)}</span>`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="模擬帳戶與照回測應該是的資產變化"><path d="${line('bt')}" fill="none" stroke="var(--series-2)" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="${line('paper')}" fill="none" stroke="var(--series-1)" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+    $('legend').innerHTML = `<span><i style="background:var(--series-1)"></i>模擬帳戶</span><span><i style="background:var(--series-2)"></i>照回測應該是</span><span class="muted">${md(pts[0].date)} → ${md(pts.at(-1).date)}，${n0(lo)}～${n0(hi)}</span>`;
   }
 
-  load().then(async S => {
-    render(S); health(S); $('status').hidden = true; $('out').hidden = false;
-    const all = { [ACCT]: S };
-    await Promise.all(Object.keys(DIRS).filter(a => a !== ACCT).map(async a => { all[a] = await getState(a).catch(() => null); }));
-    compare(Object.fromEntries(Object.keys(DIRS).map(a => [a, all[a]])));
+  // 點總覽或判斷表的一列：不重新載入，直接換下面的細節
+  function select(a) {
+    if (a !== ACCT) history.pushState(null, '', urlOf(a));
+    detail(a);
+    GROUP = GROUPS.stock.includes(a) ? 'stock' : 'whole'; trend();
+    $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.seg button'); if (b) { GROUP = b.dataset.g; trend(); return; }
+    const tr = e.target.closest('tr[data-a]'); if (!tr) return;
+    if (e.target.closest('a') && (e.ctrlKey || e.metaKey || e.shiftKey || e.button)) return;
+    e.preventDefault(); select(tr.dataset.a);
+  });
+  window.addEventListener('popstate', () => { detail(acctOf()); trend(); });
+  let rz = 0, lastW = 0; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const w = $('trend').clientWidth; if (C && w !== lastW) { lastW = w; trend(); } }, 150); });
+
+  Promise.all(ORDER.map(async a => {
+    try { ALL[a] = await getState(a); } catch (e) { ALL[a] = null; RUNS[a] = { notes: [e.message || String(e)] }; return; }
+    if (!ALL[a]) RUNS[a] = await getRun(a);
+  })).then(() => {
+    if (!started().length) throw new Error(RUNS[ORDER[0]]?.notes?.[0] || '還沒有紀錄：第一次執行完成後才會出現。');
+    top(); detail(ACCT);
+    $('status').hidden = true; $('out').hidden = false; trend();
   }).catch(e => { const st = $('status'); st.classList.remove('busy'); st.classList.add('error'); st.textContent = e.message || String(e); });
 })();
 </script>
