@@ -1,7 +1,7 @@
 {
- "at": "2026-12-30T10:50:51.799Z",
+ "at": "2026-12-30T11:00:18.341Z",
  "ok": true,
- "event": "push",
+ "event": "workflow_run",
  "dataDate": "2026-12-30",
  "processed": [],
  "notes": [

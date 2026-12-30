@@ -15,18 +15,24 @@
  },
  "rules": {
   "strong": "正2開關 30%＋個股籃 70%",
-  "etf": "大盤開關（0050＋60 日季線，每週看一次）"
+  "etf": "大盤開關（00631L 元大台灣50正2＋加權指數 60 日季線，每週看一次）"
  },
  "createdAt": "2026-12-30T10:50:54.559Z",
  "initDate": "2026-12-30",
  "startDate": "2026-12-31",
  "lastDate": "2026-12-30",
- "updated": "2026-12-30T10:50:58.709Z",
+ "updated": "2026-12-30T11:00:27.069Z",
+ "etfStart": "2026-12-31",
  "etf": {
   "cash": 300000,
   "shares": 0,
   "want": false,
-  "gate": null,
+  "gate": {
+   "date": "2026-12-24",
+   "close": 38040.02,
+   "ma": 42644.99,
+   "on": false
+  },
   "buyDate": null,
   "buyPx": null,
   "cost": 0,
@@ -139,7 +145,12 @@
    "cash": 300000,
    "value": 300000,
    "want": false,
-   "gate": null,
+   "gate": {
+    "date": "2026-12-24",
+    "close": 38040.02,
+    "ma": 42644.99,
+    "on": false
+   },
    "buyDate": null,
    "buyPx": null
   }
