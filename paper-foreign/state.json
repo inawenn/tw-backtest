@@ -15,7 +15,7 @@
  "createdAt": "2026-12-27T12:46:12.783Z",
  "initDate": "2026-12-24",
  "startDate": "2026-12-28",
- "lastDate": "2026-12-29",
+ "lastDate": "2026-12-30",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -66,7 +66,18 @@
    "total": 200000,
    "etfCash": 0,
    "strongCash": 200000,
-   "held": 0
+   "held": 0,
+   "e50": 90.8
+  },
+  {
+   "date": "2026-12-30",
+   "etf": 0,
+   "strong": 200000,
+   "total": 200000,
+   "etfCash": 0,
+   "strongCash": 200000,
+   "held": 0,
+   "e50": 91.5
   }
  ],
  "runs": [
@@ -238,10 +249,21 @@
    "notes": [
     "資料到 2026-12-28，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-30T09:40:59.450Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-30",
+   "processed": [
+    "2026-12-30"
+   ],
+   "notes": [
+    "2026-12-30 加權指數在季線下，強勢股只賣不買"
+   ]
   }
  ],
  "backtest": {
-  "asOf": "2026-12-29",
+  "asOf": "2026-12-30",
   "initDate": "2026-12-24",
   "startDate": "2026-12-28",
   "daily": [
@@ -260,8 +282,14 @@
    {
     "date": "2026-12-29",
     "etf": 0,
-    "strong": null,
-    "total": null
+    "strong": 200000,
+    "total": 200000
+   },
+   {
+    "date": "2026-12-30",
+    "etf": 0,
+    "strong": 200000,
+    "total": 200000
    }
   ],
   "trades": [],
@@ -273,9 +301,9 @@
   "assumptions": "回測引擎重跑同一段期間：強勢股中午價＝開盤與收盤的中間價、可買小數股；0050 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息"
  },
  "summary": {
-  "asOf": "2026-12-29",
-  "dataDate": "2026-12-28",
-  "nextDay": "2026-12-30",
+  "asOf": "2026-12-30",
+  "dataDate": "2026-12-30",
+  "nextDay": "2026-12-31",
   "start": {
    "etf": 0,
    "strong": 200000,
@@ -288,8 +316,8 @@
   },
   "backtest": {
    "etf": 0,
-   "strong": null,
-   "total": null
+   "strong": 200000,
+   "total": 200000
   },
   "slippage": {
    "count": 0,
@@ -326,5 +354,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-29T16:28:16.115Z"
+ "updated": "2026-12-30T09:40:59.450Z"
 }

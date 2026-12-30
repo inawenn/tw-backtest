@@ -15,7 +15,7 @@
  "createdAt": "2026-12-29T16:20:01.272Z",
  "initDate": "2026-12-29",
  "startDate": "2026-12-30",
- "lastDate": "2026-12-29",
+ "lastDate": "2026-12-30",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -46,7 +46,18 @@
    "total": 125000,
    "etfCash": 0,
    "strongCash": 125000,
-   "held": 0
+   "held": 0,
+   "e50": 90.8
+  },
+  {
+   "date": "2026-12-30",
+   "etf": 0,
+   "strong": 125000,
+   "total": 125000,
+   "etfCash": 0,
+   "strongCash": 125000,
+   "held": 0,
+   "e50": 91.5
   }
  ],
  "runs": [
@@ -69,13 +80,49 @@
    "notes": [
     "資料到 2026-12-28，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-30T09:41:09.464Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-30",
+   "processed": [
+    "2026-12-30"
+   ],
+   "notes": [
+    "2026-12-30 加權指數在季線下，強勢股只賣不買"
+   ]
   }
  ],
- "backtest": null,
+ "backtest": {
+  "asOf": "2026-12-30",
+  "initDate": "2026-12-29",
+  "startDate": "2026-12-30",
+  "daily": [
+   {
+    "date": "2026-12-29",
+    "etf": 0,
+    "strong": 125000,
+    "total": 125000
+   },
+   {
+    "date": "2026-12-30",
+    "etf": 0,
+    "strong": 125000,
+    "total": 125000
+   }
+  ],
+  "trades": [],
+  "next": {
+   "sells": [],
+   "buys": []
+  },
+  "etfSwitches": [],
+  "assumptions": "回測引擎重跑同一段期間：強勢股中午價＝開盤與收盤的中間價、可買小數股；0050 開盤成交；手續費 0.1425%、證交稅 0.3%（ETF 0.1%），含息"
+ },
  "summary": {
-  "asOf": "2026-12-29",
-  "dataDate": "2026-12-28",
-  "nextDay": "2026-12-30",
+  "asOf": "2026-12-30",
+  "dataDate": "2026-12-30",
+  "nextDay": "2026-12-31",
   "start": {
    "etf": 0,
    "strong": 125000,
@@ -86,7 +133,11 @@
    "strong": 125000,
    "total": 125000
   },
-  "backtest": null,
+  "backtest": {
+   "etf": 0,
+   "strong": 125000,
+   "total": 125000
+  },
   "slippage": {
    "count": 0,
    "avgPct": null,
@@ -98,7 +149,14 @@
   },
   "late": 0,
   "unfilled": 0,
-  "match": null,
+  "match": {
+   "backtestBuys": 0,
+   "paperBuys": 0,
+   "same": 0,
+   "onlyBacktest": [],
+   "onlyPaper": [],
+   "nextSame": true
+  },
   "holdings": [],
   "etf": {
    "shares": 0,
@@ -115,5 +173,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-29T16:28:38.022Z"
+ "updated": "2026-12-30T09:41:09.464Z"
 }

@@ -15,8 +15,8 @@
  "createdAt": "2026-12-29T16:19:41.095Z",
  "initDate": "2026-12-28",
  "startDate": "2026-12-30",
- "lastDate": "2026-12-28",
- "updated": "2026-12-29T20:39:52.619Z",
+ "lastDate": "2026-12-30",
+ "updated": "2026-12-30T09:41:09.525Z",
  "etfStart": "2026-12-30",
  "etf": {
   "cash": 500000,
@@ -49,10 +49,58 @@
    "strongCash": 500000,
    "held": 0,
    "e50": 88.849998
+  },
+  {
+   "date": "2026-12-29",
+   "etf": 500000,
+   "strong": 500000,
+   "total": 1000000,
+   "etfCash": 500000,
+   "strongCash": 500000,
+   "held": 0,
+   "e50": 90.8
+  },
+  {
+   "date": "2026-12-30",
+   "etf": 500000,
+   "strong": 500000,
+   "total": 1000000,
+   "etfCash": 500000,
+   "strongCash": 500000,
+   "held": 0,
+   "e50": 91.5
   }
  ],
  "runs": [],
- "backtest": null,
+ "backtest": {
+  "asOf": "2026-12-30",
+  "initDate": "2026-12-28",
+  "startDate": "2026-12-30",
+  "daily": [
+   {
+    "date": "2026-12-28",
+    "etf": 500000,
+    "strong": 500000,
+    "total": 1000000
+   },
+   {
+    "date": "2026-12-29",
+    "etf": 500000,
+    "strong": 500000,
+    "total": 1000000
+   },
+   {
+    "date": "2026-12-30",
+    "etf": 500000,
+    "strong": 500000,
+    "total": 1000000
+   }
+  ],
+  "trades": [],
+  "next": null,
+  "etfSwitches": [],
+  "assumptions": "每個成員各自用回測引擎重跑同一段期間後加總；還沒開始記錄的成員算起始資金"
+ },
  "sleeves": [
   {
    "key": "revmom",
@@ -61,7 +109,7 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-29",
+   "lastDate": "2026-12-30",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -74,7 +122,7 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-29",
+   "lastDate": "2026-12-30",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -87,7 +135,7 @@
    "started": true,
    "initDate": "2026-12-28",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-28",
+   "lastDate": "2026-12-30",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -100,17 +148,17 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2026-12-30",
-   "lastDate": "2026-12-29",
+   "lastDate": "2026-12-30",
    "paper": 125000,
-   "backtest": null,
+   "backtest": 125000,
    "holdings": 0,
    "pending": 0
   }
  ],
  "summary": {
-  "asOf": "2026-12-28",
-  "dataDate": "2026-12-28",
-  "nextDay": "2026-12-29",
+  "asOf": "2026-12-30",
+  "dataDate": "2026-12-30",
+  "nextDay": "2026-12-31",
   "start": {
    "etf": 500000,
    "strong": 500000,
@@ -121,7 +169,11 @@
    "strong": 500000,
    "total": 1000000
   },
-  "backtest": null,
+  "backtest": {
+   "etf": 500000,
+   "strong": 500000,
+   "total": 1000000
+  },
   "slippage": {
    "count": 0,
    "avgPct": null,
@@ -133,7 +185,14 @@
   },
   "late": 0,
   "unfilled": 0,
-  "match": null,
+  "match": {
+   "backtestBuys": 0,
+   "paperBuys": 0,
+   "same": 0,
+   "onlyBacktest": [],
+   "onlyPaper": [],
+   "nextSame": true
+  },
   "holdings": [],
   "etf": {
    "shares": 0,

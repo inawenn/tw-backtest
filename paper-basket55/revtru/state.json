@@ -18,7 +18,7 @@
  "createdAt": "2026-12-29T16:28:36.414Z",
  "initDate": "2026-12-28",
  "startDate": "2027-01-12",
- "lastDate": "2026-12-28",
+ "lastDate": "2026-12-30",
  "etf": {
   "cash": 0,
   "shares": 0,
@@ -51,6 +51,26 @@
    "strongCash": 125000,
    "held": 0,
    "e50": 88.849998
+  },
+  {
+   "date": "2026-12-29",
+   "etf": 0,
+   "strong": 125000,
+   "total": 125000,
+   "etfCash": 0,
+   "strongCash": 125000,
+   "held": 0,
+   "e50": 90.8
+  },
+  {
+   "date": "2026-12-30",
+   "etf": 0,
+   "strong": 125000,
+   "total": 125000,
+   "etfCash": 0,
+   "strongCash": 125000,
+   "held": 0,
+   "e50": 91.5
   }
  ],
  "runs": [
@@ -98,13 +118,23 @@
    "notes": [
     "資料到 2026-12-28，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-30T09:41:08.615Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-30",
+   "processed": [
+    "2026-12-29",
+    "2026-12-30"
+   ],
+   "notes": []
   }
  ],
  "backtest": null,
  "summary": {
-  "asOf": "2026-12-28",
-  "dataDate": "2026-12-28",
-  "nextDay": "2026-12-29",
+  "asOf": "2026-12-30",
+  "dataDate": "2026-12-30",
+  "nextDay": "2026-12-31",
   "start": {
    "etf": 0,
    "strong": 125000,
@@ -144,5 +174,5 @@
    "buyPx": null
   }
  },
- "updated": "2026-12-29T20:39:50.710Z"
+ "updated": "2026-12-30T09:41:08.615Z"
 }
