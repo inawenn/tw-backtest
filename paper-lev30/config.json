@@ -1,0 +1,10 @@
+{
+ "label": "正2開關 30%＋個股籃 70%",
+ "sleeves": [
+  { "key": "lev", "dir": "lev", "label": "正2 大盤開關" },
+  { "key": "revmom", "dir": "revmom", "label": "月營收動能" },
+  { "key": "revsue", "dir": "revsue", "label": "營收動能＋營收驚喜" },
+  { "key": "revtru", "dir": "revtru", "label": "營收動能＋投信買超" },
+  { "key": "foreign", "dir": "foreign", "label": "外資排名版" }
+ ]
+}

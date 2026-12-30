@@ -1,6 +1,7 @@
 // 由成員合成的模擬帳戶：把某個資料夾底下的成員（各自用 scripts/paper.mjs 記帳）合成一個帳戶，給模擬下單網頁看。
 // paper-basket/：個股籃，月營收動能、營收動能＋營收驚喜、營收動能＋投信買超、外資排名版各 1/4（2026-12-29 策略組合研究的「個股籃」）。
 // paper-basket55/：0050 大盤開關 50%＋同樣的個股籃 50%（研究裡的「D」）；0050 部分是一個只有 etfCapital 的成員。
+// paper-lev30/：正2（00631L）大盤開關 30%＋同樣的個股籃 70%（研究裡的「G」）；正2 部分是一個只有 etfCapital、config 有 etf 的成員。
 // 每份錢各自運作、不互相挪錢，也不定期調回原比例（研究裡每月調回和不調回差不多）。這支只讀成員的紀錄、不下任何單。
 // 用法：node scripts/paper-basket.mjs（PAPER_BASKET_DIR 可改資料夾，預設 paper-basket/）
 import fs from 'node:fs';
@@ -25,7 +26,8 @@ const sleeves = config.sleeves.map(m => {
   const dir = path.join(DIR, m.dir), cfg = readJson(path.join(dir, 'config.json'), {});
   const S = readJson(path.join(dir, 'state.json'), null), run = readJson(path.join(dir, 'run.json'), null);
   const etfCap = Math.max(0, Math.round(Number(cfg.etfCapital) || 0)), strongCap = Math.max(0, Math.round(Number(cfg.strongCapital) || 0));
-  return { ...m, etfCap, strongCap, capital: etfCap + strongCap, S, run };
+  const etf = cfg.etf && typeof cfg.etf === 'object' ? cfg.etf : null; // 大盤開關抱的不是 0050 時（例如 00631L）
+  return { ...m, etfCap, strongCap, capital: etfCap + strongCap, S, run, etf };
 });
 const started = sleeves.filter(m => m.S);
 const notes = sleeves.filter(m => !m.S).map(m => `${m.label}還沒開始記錄${m.run?.notes?.[0] ? `：${m.run.notes[0]}` : ''}（這部分先算現金）`);
@@ -73,7 +75,7 @@ const trades = started.flatMap(m => (m.S.backtest?.trades || []).map(x => tag(m,
   .sort((a, b) => (a.buyDate < b.buyDate ? -1 : a.buyDate > b.buyDate ? 1 : a.id.localeCompare(b.id)));
 
 // 0050 部分：有 etfCapital 的成員（還沒開始的算現金）；開關狀態取第一個已開始的
-const etfMembers = sleeves.filter(m => m.etfCap > 0), etfOn = etfMembers.filter(m => m.S), E0 = etfOn[0]?.S;
+const etfMembers = sleeves.filter(m => m.etfCap > 0), etfOn = etfMembers.filter(m => m.S), E0 = etfOn[0]?.S, ETF = etfMembers[0]?.etf || null;
 const etfCapital = sum(sleeves, m => m.etfCap), strongCapital = sum(sleeves, m => m.strongCap), capital = etfCapital + strongCapital;
 const etfState = {
   cash: money(sum(etfMembers, m => (m.S ? m.S.etf.cash : m.etfCap))), shares: sum(etfOn, m => m.S.etf.shares),
@@ -97,8 +99,8 @@ const ref = started.find(m => m.S.lastDate === lastDate) || started[0];
 
 const state = {
   version: 1, note: `模擬帳戶，不會送出真實委託；由成員的紀錄合成（scripts/paper-basket.mjs）`,
-  config: { etfCapital, strongCapital, strategy: { mode: 'basket' } },
-  rules: { strong: NAME, etf: etfCapital > 0 ? '大盤開關（0050＋60 日季線，每週看一次）' : '' },
+  config: { etfCapital, strongCapital, strategy: { mode: 'basket' }, ...(ETF ? { etf: ETF } : {}) },
+  rules: { strong: NAME, etf: etfCapital > 0 ? E0?.rules?.etf || '大盤開關（0050＋60 日季線，每週看一次）' : '' },
   createdAt: started.map(m => m.S.createdAt).sort()[0], initDate, startDate, lastDate, updated: now,
   ...(etfStart ? { etfStart } : {}),
   etf: etfState,
@@ -151,7 +153,7 @@ if (head) fs.writeFileSync(path.join(DIR, 'orders.csv'), '\ufeff' + [`成員,${h
 
 const lines = [
   `${NAME}合計 ${last.total.toLocaleString('en-US')}（起始 ${capital.toLocaleString('en-US')}）${state.summary.backtest ? `；回測同期 ${state.summary.backtest.total.toLocaleString('en-US')}` : ''}，紀錄到 ${lastDate}`,
-  ...etfMembers.map(m => `${m.label}：${m.S ? `${Math.round(m.S.summary.paper.etf).toLocaleString('en-US')}，${m.S.summary.etf.want ? '持有 0050' : '保留現金'}` : '還沒開始'}`),
+  ...etfMembers.map(m => `${m.label}：${m.S ? `${Math.round(m.S.summary.paper.etf).toLocaleString('en-US')}，${m.S.summary.etf.want ? `持有 ${m.etf?.short || '0050'}` : '保留現金'}` : '還沒開始'}`),
   ...state.sleeves.map(x => `${x.label}：${x.started ? `${Math.round(x.paper).toLocaleString('en-US')}，持有 ${x.holdings} 檔，待成交 ${x.pending} 張` : '還沒開始'}`),
   ...notes,
 ];

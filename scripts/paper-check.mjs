@@ -12,7 +12,7 @@ const OFFLINE = process.env.PAPER_CHECK_OFFLINE === '1';
 // 傍晚資料更新（台北 16:30）後約 17:45 記完；這個時間以後才要求記到當天
 const CUTOFF = '19:00';
 const ACCTS = [
-  ['paper', '80/20 強勢股 v3.1'], ['paper-mix82', '80/20 月營收'], ['paper-mix73', '70/30 月營收'], ['paper-basket55', '50/50 個股籃'],
+  ['paper', '80/20 強勢股 v3.1'], ['paper-mix82', '80/20 月營收'], ['paper-mix73', '70/30 月營收'], ['paper-basket55', '50/50 個股籃'], ['paper-lev30', '30/70 正2＋個股籃'],
   ['paper-foreign', '外資排名'], ['paper-revmom', '月營收'], ['paper-basket', '個股籃'],
 ];
 

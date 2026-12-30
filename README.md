@@ -8,10 +8,10 @@
 
 | 部分 | 在哪裡跑 | 做什麼 |
 |---|---|---|
-| 每日資料更新 | GitHub Actions（週一到週五台北 16:30） | 從 Yahoo Finance 下載加權指數、0050 與上市櫃普通股的日資料（Yahoo 漏掉的 0050 交易日改向證交所補），整理成約 10 MB 的壓縮檔（瀏覽器第一次開啟時下載，之後用快取） |
+| 每日資料更新 | GitHub Actions（週一到週五台北 16:30） | 從 Yahoo Finance 下載加權指數、0050、00631L（模擬下單用）與上市櫃普通股的日資料（Yahoo 漏掉的 0050、00631L 交易日改向證交所補），整理成約 10 MB 的壓縮檔（瀏覽器第一次開啟時下載，之後用快取） |
 | 網站 | GitHub Pages | 靜態網頁，不需要伺服器 |
 | 回測計算 | 看網頁的人的瀏覽器（背景執行緒） | 每次改參數約 1 秒內算完，手機也能用 |
-| 模擬下單紀錄 | GitHub Actions（資料更新後，台北 21:00 再補跑） | 替 0050 大盤開關＋強勢股輪動開一個模擬帳戶，記下每天會下的單、12:00 實際價格，並和回測比較；另有「外資排名版」「月營收動能版」「大盤開關 80%／70%＋月營收動能」「個股籃」（4 種選股各 1/4）與「大盤開關 50%＋個股籃 50%」並排觀察。不會真的下單，見 [paper/README.md](paper/README.md) |
+| 模擬下單紀錄 | GitHub Actions（資料更新後，台北 21:00 再補跑） | 替 0050 大盤開關＋強勢股輪動開一個模擬帳戶，記下每天會下的單、12:00 實際價格，並和回測比較；另有「外資排名版」「月營收動能版」「大盤開關 80%／70%＋月營收動能」「個股籃」（4 種選股各 1/4）、「大盤開關 50%＋個股籃 50%」與「正2開關 30%＋個股籃 70%」並排觀察。不會真的下單，見 [paper/README.md](paper/README.md) |
 
 全部免費：公開倉庫的 Actions 與 Pages 不收費，不需要開著任何電腦。
 
@@ -33,11 +33,11 @@
 |---|---|
 | `site/engine.js` | 回測引擎（純函式；瀏覽器與驗證共用） |
 | `site/worker.js`、`site/app.js`、`site/index.html`、`site/style.css` | 網頁 |
-| `scripts/build-data.mjs` | 下載並整理資料（在 Actions 上跑）；另外逐日累積外資買賣超（`scripts/foreign.mjs`，證交所 T86、櫃買中心三大法人日報，免費），存成 `data/foreign.json.gz` 給模擬下單的外資排名版用，同一份表的投信買賣超存成 `data/trust.json.gz` 給個股籃的「營收動能＋投信」用；也抓公開資訊觀測站的月營收彙總頁（`scripts/revenue.mjs`，2017 年起，免費），存成 `data/revenue.json.gz` 給月營收動能版 |
+| `scripts/build-data.mjs` | 下載並整理資料（在 Actions 上跑）；另外逐日累積外資買賣超（`scripts/foreign.mjs`，證交所 T86、櫃買中心三大法人日報，免費），存成 `data/foreign.json.gz` 給模擬下單的外資排名版用，同一份表的投信買賣超存成 `data/trust.json.gz` 給個股籃的「營收動能＋投信」用；也抓公開資訊觀測站的月營收彙總頁（`scripts/revenue.mjs`，2017 年起，免費），存成 `data/revenue.json.gz` 給月營收動能版；00631L（元大台灣50正2）的每日價格存成 `data/etf-00631L.json.gz` 給「正2開關 30%＋個股籃 70%」的正2 部分 |
 | `scripts/verify.mjs` | 和 tw-trading-dashboard 的回測文件對照：0050 方案必須一致，強勢股比對交易筆數、勝率、最大跌幅與 18 種參數變化；沒過就不部署，結果寫在每次 Actions 的摘要 |
 | `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新上市的普通股（不含存託憑證） |
 | `.github/workflows/deploy.yml` | 排程、下載資料、驗證、部署 |
-| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/`、`paper-mix82/`、`paper-mix73/`、`scripts/paper-basket.mjs`、`paper-basket/`、`paper-basket55/` | 模擬下單紀錄（程式、排程、網頁、七個帳戶的紀錄檔；個股籃由四個成員合成，大盤開關 50%＋個股籃 50% 由五個成員合成） |
+| `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/`、`paper-mix82/`、`paper-mix73/`、`scripts/paper-basket.mjs`、`paper-basket/`、`paper-basket55/`、`paper-lev30/` | 模擬下單紀錄（程式、排程、網頁、八個帳戶的紀錄檔；個股籃由四個成員合成，大盤開關 50%＋個股籃 50% 和正2開關 30%＋個股籃 70% 各由五個成員合成） |
 
 ## 手動更新資料
 

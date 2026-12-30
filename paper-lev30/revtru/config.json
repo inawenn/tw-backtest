@@ -1,0 +1,6 @@
+{
+ "label": "正2開關 30%＋個股籃 70%：營收動能＋投信買超",
+ "etfCapital": 0,
+ "strongCapital": 175000,
+ "strategy": { "mode": "revmom", "pickMax": 10, "stopPct": 10, "revRankBy": "trust" }
+}

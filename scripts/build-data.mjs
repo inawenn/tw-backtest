@@ -1,5 +1,5 @@
 // 在 GitHub Actions 上執行（不在個人電腦上跑）：從 Yahoo Finance 下載加權指數、0050 與上市櫃普通股的日資料，
-// 整理成網站用的壓縮資料檔 site/data/market.json.gz。單檔下載失敗時沿用上次的快取（.cache/yahoo）。
+// 整理成網站用的壓縮資料檔 site/data/market.json.gz（模擬下單用的 00631L 另存 etf-00631L.json.gz）。單檔下載失敗時沿用上次的快取（.cache/yahoo）。
 // 用法：node scripts/build-data.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -167,15 +167,15 @@ const cal = [...new Set(taiexRows.map(r => r[0]))].sort().filter(d => (cover.get
 const N = cal.length, calIdx = new Map(cal.map((d, i) => [d, i]));
 console.log(`[整理] 交易日 ${N} 天（${cal[0]} → ${cal[N - 1]}）`);
 
-// 0050 補洞：Yahoo 偶爾整天給空值（例如 2026-12-21，證交所那天有成交），改向證交所補那個月（每月一次請求，新的月份先補，每次最多 6 個月）。
+// 0050（和模擬下單用的 00631L）補洞：Yahoo 偶爾整天給空值（例如 2026-12-21，證交所那天有成交），改向證交所補那個月（每月一次請求，新的月份先補，每次最多 6 個月）。
 // 還原價＝證交所收盤 × 前後交易日的還原因子；前後因子不同時，用證交所的漲跌判斷那天是不是除息日。補不到就照舊留空（回測與模擬下單都會沿用前一天）
-async function fillEtfGaps(rows) {
-  const have = new Set(rows.map(r => r[0])), gaps = cal.filter(d => !have.has(d));
+async function fillEtfGaps(rows, stockNo = '0050') {
+  const have = new Set(rows.map(r => r[0])), gaps = cal.filter(d => !have.has(d) && d >= (rows[0]?.[0] || ''));
   if (!gaps.length) return;
   const months = [...new Set(gaps.map(d => d.slice(0, 7)))].reverse(), filled = [];
   for (const ym of months.slice(0, 6)) {
     try {
-      const body = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ym.replace('-', '')}01&stockNo=0050&response=json`);
+      const body = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${ym.replace('-', '')}01&stockNo=${stockNo}&response=json`);
       for (const r of body?.data || []) {
         const m = String(r[0]).match(/^(\d+)\/(\d+)\/(\d+)$/), date = m && `${Number(m[1]) + 1911}-${m[2]}-${m[3]}`;
         if (!date || have.has(date) || !gaps.includes(date)) continue;
@@ -189,13 +189,13 @@ async function fillEtfGaps(rows) {
         have.add(date); filled.push(date);
       }
     } catch (e) {
-      console.log(`[0050] ${ym} 向證交所補資料失敗（${e.message}）`);
+      console.log(`[${stockNo}] ${ym} 向證交所補資料失敗（${e.message}）`);
     }
     await sleep(3500);
   }
   rows.sort((x, y) => (x[0] < y[0] ? -1 : 1));
   const left = gaps.filter(d => !have.has(d));
-  console.log(`[0050] Yahoo 缺 ${gaps.length} 天，向證交所補了 ${filled.length} 天${filled.length ? `（${filled.join('、')}）` : ''}${left.length ? `；還缺 ${left.slice(-10).join('、')}` : ''}`);
+  console.log(`[${stockNo}] Yahoo 缺 ${gaps.length} 天，向證交所補了 ${filled.length} 天${filled.length ? `（${filled.join('、')}）` : ''}${left.length ? `；還缺 ${left.slice(-10).join('、')}` : ''}`);
 }
 await fillEtfGaps(etfRows);
 
@@ -255,6 +255,30 @@ const data = {
 };
 const json = JSON.stringify(data), gz = zlib.gzipSync(Buffer.from(json), { level: 9 });
 fs.writeFileSync(path.join(OUT, 'market.json.gz'), gz);
+
+/* ---------- 00631L（元大台灣50正2）：模擬下單「正2開關 30%＋個股籃 70%」的正2 部分用，另存 etf-00631L.json.gz（回測網站本身不下載） ---------- */
+// 和 0050 一樣從 Yahoo 下載、缺的日子向證交所補，對齊同一份交易日曆（first、last、n 讓模擬下單確認和 market.json.gz 是同一份）。
+// 這段失敗不影響網站部署：沒有這個檔時，模擬下單的那個成員還沒開始就先等；已經開始的話會記成執行失敗，由每日自檢寄信
+const EXTRA_ETFS = [['00631L', '元大台灣50正2']], extraEtfs = {};
+for (const [id, name] of EXTRA_ETFS) {
+  try {
+    const rows = await getSeries(id, `${id}.TW`, stats);
+    if (rows.length < 250) { console.log(`[${id}] Yahoo 只有 ${rows.length} 天資料，這次不輸出`); continue; }
+    await fillEtfGaps(rows, id);
+    const m = byDate(rows), x = {
+      v: 1, id, name, updated: data.updated, first: cal[0], last: cal[N - 1], n: N,
+      open: cal.map(d => (m.has(d) ? r4(m.get(d)[1]) : null)),
+      close: cal.map(d => (m.has(d) ? r4(m.get(d)[2]) : null)),
+      adj: cal.map(d => (m.has(d) ? Math.round(m.get(d)[3] * 1e6) / 1e6 : null)),
+    };
+    const egz = zlib.gzipSync(Buffer.from(JSON.stringify(x)), { level: 9 }), days = x.close.filter(v => v > 0).length;
+    fs.writeFileSync(path.join(OUT, `etf-${id}.json.gz`), egz);
+    extraEtfs[id] = { first: rows[0][0], last: rows.at(-1)[0], days, bytes: egz.length };
+    console.log(`[${id}] ${days} 天（${rows[0][0]} → ${rows.at(-1)[0]}），${(egz.length / 1e3).toFixed(0)} KB`);
+  } catch (e) {
+    console.log(`[${id}] 輸出失敗（${e.message}），模擬下單的這部分等下一次`);
+  }
+}
 
 /* ---------- 外資與投信買賣超：模擬下單「外資排名版」「營收動能＋投信」用，另存 foreign.json.gz、trust.json.gz（回測網站本身不下載） ---------- */
 // 每次最多花 FOREIGN_BUDGET_MIN 分鐘（預設 10），新的日子先抓，再往回補到 2019 年初；抓過的存在 .cache/foreign、.cache/trust，下次不重抓。
@@ -378,8 +402,8 @@ await Promise.all([
   buildRevenue().then(x => { revenue = x; }, e => console.log(`[月營收] 失敗（${e.message}），這次不更新月營收資料`)),
 ]);
 
-const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes }, trust: foreign?.trust || null, revenue: revenue && { first: revenue.first, last: revenue.last, months: revenue.months, of: revenue.of, cover: revenue.cover, bytes: revenue.bytes } };
+const meta = { updated: data.updated, lastDate: cal[N - 1], firstDate: cal[0], stocks: out.length, universe: universe.length, version: `${cal[N - 1]}-${Date.now().toString(36)}`, bytes: gz.length, foreign: foreign && { first: foreign.first, last: foreign.last, days: foreign.days, of: foreign.of, bytes: foreign.bytes }, trust: foreign?.trust || null, revenue: revenue && { first: revenue.first, last: revenue.last, months: revenue.months, of: revenue.of, cover: revenue.cover, bytes: revenue.bytes }, etfs: extraEtfs };
 fs.writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(meta));
 console.log(`[完成] 網站資料 ${out.length} 檔，原始 ${(json.length / 1e6).toFixed(1)} MB，壓縮後 ${(gz.length / 1e6).toFixed(2)} MB，資料到 ${cal[N - 1]}`);
 const summary = process.env.GITHUB_STEP_SUMMARY;
-if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）、投信買賣超 ${foreign.trust.days}/${foreign.trust.of} 天（${foreign.trust.first} → ${foreign.trust.last}）：${foreign.srcLine}\n` : '- 外資與投信買賣超：這次沒有更新\n'}${revenue ? `- 月營收 ${revenue.months}/${revenue.of} 個月（${revenue.first} → ${revenue.last}，最新月份完整度 ${revenue.cover ?? '—'}）：${revenue.line}\n` : '- 月營收：這次沒有更新\n'}\n`);
+if (summary) fs.appendFileSync(summary, `## 資料\n\n- 資料到 **${cal[N - 1]}**（${N} 個交易日，從 ${cal[0]} 起）\n- 股票清單 ${universe.length} 檔，有資料 ${withData} 檔，放進網站 ${out.length} 檔\n- 新抓 ${stats.fresh}、用快取 ${stats.cached}、無資料 ${stats.empty}、失敗 ${stats.failed.length}\n- 壓縮後 ${(gz.length / 1e6).toFixed(2)} MB\n${foreign ? `- 外資買賣超 ${foreign.days}/${foreign.of} 天（${foreign.first} → ${foreign.last}）、投信買賣超 ${foreign.trust.days}/${foreign.trust.of} 天（${foreign.trust.first} → ${foreign.trust.last}）：${foreign.srcLine}\n` : '- 外資與投信買賣超：這次沒有更新\n'}${revenue ? `- 月營收 ${revenue.months}/${revenue.of} 個月（${revenue.first} → ${revenue.last}，最新月份完整度 ${revenue.cover ?? '—'}）：${revenue.line}\n` : '- 月營收：這次沒有更新\n'}${EXTRA_ETFS.map(([id]) => (extraEtfs[id] ? `- ${id}：${extraEtfs[id].days} 天（${extraEtfs[id].first} → ${extraEtfs[id].last}）\n` : `- ${id}：這次沒有輸出\n`)).join('')}\n`);

@@ -1,0 +1,6 @@
+{
+ "label": "正2開關 30%＋個股籃 70%：正2 大盤開關",
+ "etfCapital": 300000,
+ "strongCapital": 0,
+ "etf": { "id": "00631L", "name": "元大台灣50正2", "short": "正2" }
+}
