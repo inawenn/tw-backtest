@@ -1,0 +1,33 @@
+name: 模擬下單每日自檢
+
+# 每個交易日晚上檢查模擬下單的每個帳戶有沒有記到當天、最近一次執行有沒有失敗、排程有沒有被停掉。
+# 有問題這次執行就會失敗，GitHub 會寄信通知。只讀紀錄，不改任何檔案。
+on:
+  schedule:
+    - cron: '47 14 * * 1-5'     # 台北 22:47（傍晚那次約 17:45 記完，21:00 會再補跑一次）
+  push:                         # 改自檢程式時推上去就先跑一次
+    branches: [main]
+    paths: ['scripts/paper-check.mjs', '.github/workflows/paper-check.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read    # 讀排程有沒有被停用
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 檢查每個帳戶有沒有記到最新的交易日
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/paper-check.mjs
