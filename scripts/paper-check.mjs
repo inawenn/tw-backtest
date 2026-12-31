@@ -9,6 +9,7 @@ const ROOT = process.env.PAPER_CHECK_ROOT || path.resolve(path.dirname(fileURLTo
 const [OWNER, NAME] = (process.env.GITHUB_REPOSITORY || 'inawenn/tw-backtest').split('/');
 const SITE = `https://${OWNER}.github.io/${NAME}/`;
 const OFFLINE = process.env.PAPER_CHECK_OFFLINE === '1';
+const EVENT = process.env.GITHUB_EVENT_NAME || 'local';
 // 傍晚資料更新（台北 16:30）後約 17:45 記完；這個時間以後才要求記到當天
 const CUTOFF = '19:00';
 const ACCTS = [
@@ -68,13 +69,16 @@ function check(dir, name) {
   // 失敗時原因寫在 run.error，成功或等待時寫在 run.notes
   const why = run?.error || run?.notes?.[0] || '';
   const note = why ? `（最近一次執行 ${taipei(run.at)}：${why.slice(0, 120)}）` : '';
-  let ok = true;
-  if (!S) { problems.push(`${name}：找不到紀錄（${dir}/state.json）${note}`); ok = false; }
+  let ok = true, status = '';
+  // 還沒開始記錄：在等資料（run.json 寫 waiting）是正常的；剛加的帳戶在推上來那次還沒跑過，也不算問題
+  if (!S && run?.waiting) status = '等資料';
+  else if (!S && !run && EVENT === 'push') status = '還沒跑過';
+  else if (!S) { problems.push(`${name}：找不到紀錄（${dir}/state.json）${note}`); ok = false; }
   else if (S.lastDate < expect) { behind.push({ name, last: S.lastDate, note }); ok = false; }
   if (run && run.ok === false) { problems.push(`${name}：最近一次執行（${taipei(run.at)}）失敗：${(why || '沒有留下原因').slice(0, 160)}`); ok = false; }
   // 程式自己判斷要人工確認的事（例如持股一天大跌、資料過了 5 個交易日還沒調整分割）：3 天內都提醒
   for (const a of (S?.alerts || []).filter(a => NOW_MS - Date.parse(a.at) < 3 * 864e5)) { problems.push(`${name}：需要人工確認（${taipei(a.at)}）：${String(a.note).slice(0, 200)}`); ok = false; }
-  rows.push([name, dir, S?.lastDate || '—', taipei(S?.updated), ok ? '正常' : '**有問題**']);
+  rows.push([name, dir, S?.lastDate || '—', taipei(S?.updated), !ok ? '**有問題**' : status || '正常']);
 }
 for (const [dir, name] of ACCTS) {
   check(dir, name);
@@ -86,7 +90,7 @@ for (const [dir, name] of ACCTS) {
 }
 
 // 全部一起落後（最常見：資料晚了或排程沒跑）只寫一行，信才不會一長串
-if (behind.length && behind.length === rows.length && new Set(behind.map(b => b.last)).size === 1) problems.unshift(`全部 ${rows.length} 份紀錄都只到 ${md(behind[0].last)}，應該要到 ${md(expect)}${behind[0].note}`);
+if (behind.length && behind.length === rows.filter(r => r[2] !== '—').length && new Set(behind.map(b => b.last)).size === 1) problems.unshift(`全部 ${rows.length} 份紀錄都只到 ${md(behind[0].last)}，應該要到 ${md(expect)}${behind[0].note}`);
 else problems.unshift(...behind.map(b => `${b.name}：紀錄只到 ${md(b.last)}，應該要到 ${md(expect)}${b.note}`));
 
 const src = await sources();
