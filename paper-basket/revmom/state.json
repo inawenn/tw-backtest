@@ -17,16 +17,16 @@
  "createdAt": "2026-12-29T14:29:05.673Z",
  "initDate": "2026-12-24",
  "startDate": "2027-01-12",
- "lastDate": "2026-12-30",
+ "lastDate": "2026-12-31",
  "etf": {
   "cash": 0,
   "shares": 0,
   "want": false,
-  "decidedWeek": "2026-12-24",
+  "decidedWeek": "2026-12-31",
   "gate": {
-   "date": "2026-12-24",
-   "close": 38040.02,
-   "ma": 42644.99,
+   "date": "2026-12-31",
+   "close": 38835.27,
+   "ma": 42014.23,
    "on": false
   },
   "buyDate": null,
@@ -80,6 +80,16 @@
    "strongCash": 250000,
    "held": 0,
    "e50": 91.5
+  },
+  {
+   "date": "2026-12-31",
+   "etf": 0,
+   "strong": 250000,
+   "total": 250000,
+   "etfCash": 0,
+   "strongCash": 250000,
+   "held": 0,
+   "e50": 90.900002
   }
  ],
  "runs": [
@@ -182,13 +192,22 @@
    "notes": [
     "資料到 2026-12-30，沒有新的交易日"
    ]
+  },
+  {
+   "at": "2026-12-31T15:09:18.960Z",
+   "event": "workflow_run",
+   "dataDate": "2026-12-31",
+   "processed": [
+    "2026-12-31"
+   ],
+   "notes": []
   }
  ],
  "backtest": null,
  "summary": {
-  "asOf": "2026-12-30",
-  "dataDate": "2026-12-30",
-  "nextDay": "2026-12-31",
+  "asOf": "2026-12-31",
+  "dataDate": "2026-12-31",
+  "nextDay": "2027-01-04",
   "start": {
    "etf": 0,
    "strong": 250000,
@@ -219,14 +238,14 @@
    "value": 0,
    "want": false,
    "gate": {
-    "date": "2026-12-24",
-    "close": 38040.02,
-    "ma": 42644.99,
+    "date": "2026-12-31",
+    "close": 38835.27,
+    "ma": 42014.23,
     "on": false
    },
    "buyDate": null,
    "buyPx": null
   }
  },
- "updated": "2026-12-30T13:09:51.490Z"
+ "updated": "2026-12-31T15:09:18.960Z"
 }

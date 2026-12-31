@@ -15,17 +15,17 @@
  "createdAt": "2026-12-29T16:19:41.095Z",
  "initDate": "2026-12-28",
  "startDate": "2026-12-30",
- "lastDate": "2026-12-30",
- "updated": "2026-12-31T15:00:07.297Z",
+ "lastDate": "2026-12-31",
+ "updated": "2026-12-31T15:09:31.899Z",
  "etfStart": "2026-12-30",
  "etf": {
   "cash": 500000,
   "shares": 0,
   "want": false,
   "gate": {
-   "date": "2026-12-24",
-   "close": 38040.02,
-   "ma": 42644.99,
+   "date": "2026-12-31",
+   "close": 38835.27,
+   "ma": 42014.23,
    "on": false
   },
   "buyDate": null,
@@ -69,11 +69,21 @@
    "strongCash": 500000,
    "held": 0,
    "e50": 91.5
+  },
+  {
+   "date": "2026-12-31",
+   "etf": 500000,
+   "strong": 500000,
+   "total": 1000000,
+   "etfCash": 500000,
+   "strongCash": 500000,
+   "held": 0,
+   "e50": 90.900002
   }
  ],
  "runs": [],
  "backtest": {
-  "asOf": "2026-12-30",
+  "asOf": "2026-12-31",
   "initDate": "2026-12-28",
   "startDate": "2026-12-30",
   "daily": [
@@ -94,6 +104,12 @@
     "etf": 500000,
     "strong": 500000,
     "total": 1000000
+   },
+   {
+    "date": "2026-12-31",
+    "etf": 500000,
+    "strong": 500000,
+    "total": 1000000
    }
   ],
   "trades": [],
@@ -109,7 +125,7 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-30",
+   "lastDate": "2026-12-31",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -122,7 +138,7 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-30",
+   "lastDate": "2026-12-31",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -135,7 +151,7 @@
    "started": true,
    "initDate": "2026-12-28",
    "startDate": "2027-01-12",
-   "lastDate": "2026-12-30",
+   "lastDate": "2026-12-31",
    "paper": 125000,
    "backtest": null,
    "holdings": 0,
@@ -148,7 +164,7 @@
    "started": true,
    "initDate": "2026-12-29",
    "startDate": "2026-12-30",
-   "lastDate": "2026-12-30",
+   "lastDate": "2026-12-31",
    "paper": 125000,
    "backtest": 125000,
    "holdings": 0,
@@ -156,9 +172,9 @@
   }
  ],
  "summary": {
-  "asOf": "2026-12-30",
-  "dataDate": "2026-12-30",
-  "nextDay": "2026-12-31",
+  "asOf": "2026-12-31",
+  "dataDate": "2026-12-31",
+  "nextDay": "2027-01-04",
   "start": {
    "etf": 500000,
    "strong": 500000,
@@ -200,9 +216,9 @@
    "value": 500000,
    "want": false,
    "gate": {
-    "date": "2026-12-24",
-    "close": 38040.02,
-    "ma": 42644.99,
+    "date": "2026-12-31",
+    "close": 38835.27,
+    "ma": 42014.23,
     "on": false
    },
    "buyDate": null,
