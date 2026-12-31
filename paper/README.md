@@ -59,6 +59,10 @@ Yahoo 遇到分割、減資、配股，會把那檔股票整段歷史價格按�
 
 刪掉 `state.json` 並提交，下一次執行會用最新收盤重新開始。要換金額時先改 `config.json` 再刪 `state.json`。
 
+## 紀錄檔壞掉時
+
+紀錄檔都是先寫暫存檔再改名，執行被中斷也不會只寫一半。萬一 `state.json` 還是讀不懂（例如合併衝突），程式**不會**把它當成新帳戶重新開始（那會蓋掉所有舊紀錄），而是讓這次執行失敗、`run.json` 寫下原因，每日自檢會寄信；個股籃的成員讀不懂時，合成帳戶也不更新。處理方式：從 Git 歷史拿回上一版，例如 `git checkout HEAD~1 -- paper/state.json` 後提交，下一次執行會從那天接著記。
+
 ## 外資排名版（`paper-foreign/`）
 
 和這個帳戶並排的第二個模擬帳戶（網頁總覽點那一列就切換）：<https://inawenn.github.io/tw-backtest/paper.html?a=foreign>

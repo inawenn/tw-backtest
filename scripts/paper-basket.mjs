@@ -11,20 +11,36 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = process.env.PAPER_BASKET_DIR ? path.resolve(process.env.PAPER_BASKET_DIR) : path.join(ROOT, 'paper-basket');
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
-const writeJson = (name, v) => fs.writeFileSync(path.join(DIR, name), JSON.stringify(v, null, 1) + '\n');
+// 先寫暫存檔再改名：執行被中斷時，紀錄檔不會只寫一半
+const writeJson = (name, v) => { const file = path.join(DIR, name), tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v, null, 1) + '\n'); fs.renameSync(tmp, file); };
 const money = v => Math.round(v);
 const r2 = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const sum = (a, f) => a.reduce((x, m) => x + (Number(f(m)) || 0), 0);
 
+// 失敗時寫進 run.json（App 與網頁看得到原因），這次不動合成的紀錄
+function fail(message) {
+  try { writeJson('run.json', { at: new Date().toISOString(), ok: false, error: message }); } catch { /* 寫不了也要讓 Actions 顯示失敗 */ }
+  console.error(`::error::${message}`);
+  process.exit(1);
+}
+// 成員的紀錄：沒有檔案＝還沒開始；有檔案卻讀不懂就停下來，不能把那份當成現金合成（App 會以為那幾檔要賣掉）
+function readState(file, label) {
+  if (!fs.existsSync(file)) return null;
+  let s = null;
+  try { s = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 下面報錯 */ }
+  if (s && typeof s === 'object' && Array.isArray(s.orders) && Array.isArray(s.daily) && s.daily.length && s.summary && s.strong && s.etf) return s;
+  fail(`${label}的紀錄（${path.relative(ROOT, file)}）讀不懂，這次不合成；請從 Git 歷史還原那個檔案`);
+}
+
 const config = readJson(path.join(DIR, 'config.json'), null);
-if (!config?.sleeves?.length) throw new Error(`找不到 ${DIR}/config.json 或沒有列出成員`);
+if (!config?.sleeves?.length) fail(`找不到 ${DIR}/config.json 或沒有列出成員`);
 const NAME = config.label || path.basename(DIR);
 const now = new Date().toISOString();
 
 const sleeves = config.sleeves.map(m => {
   const dir = path.join(DIR, m.dir), cfg = readJson(path.join(dir, 'config.json'), {});
-  const S = readJson(path.join(dir, 'state.json'), null), run = readJson(path.join(dir, 'run.json'), null);
+  const S = readState(path.join(dir, 'state.json'), m.label), run = readJson(path.join(dir, 'run.json'), null);
   const etfCap = Math.max(0, Math.round(Number(cfg.etfCapital) || 0)), strongCap = Math.max(0, Math.round(Number(cfg.strongCapital) || 0));
   const etf = cfg.etf && typeof cfg.etf === 'object' ? cfg.etf : null; // 大盤開關抱的不是 0050 時（例如 00631L）
   return { ...m, etfCap, strongCap, capital: etfCap + strongCap, S, run, etf };
@@ -149,7 +165,7 @@ const csv = started.map(m => {
   return { head: lines[0], rows: lines.slice(1).map(l => `${m.label},${l}`) };
 });
 const head = csv.find(c => c.head)?.head;
-if (head) fs.writeFileSync(path.join(DIR, 'orders.csv'), '\ufeff' + [`成員,${head}`, ...csv.flatMap(c => c.rows)].join('\n') + '\n');
+if (head) { const file = path.join(DIR, 'orders.csv'); fs.writeFileSync(`${file}.tmp`, '\ufeff' + [`成員,${head}`, ...csv.flatMap(c => c.rows)].join('\n') + '\n'); fs.renameSync(`${file}.tmp`, file); }
 
 const lines = [
   `${NAME}合計 ${last.total.toLocaleString('en-US')}（起始 ${capital.toLocaleString('en-US')}）${state.summary.backtest ? `；回測同期 ${state.summary.backtest.total.toLocaleString('en-US')}` : ''}，紀錄到 ${lastDate}`,

@@ -49,7 +49,7 @@ const r2 = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
 const money = v => Math.round(v);
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const weekday = d => new Date(d + 'T00:00:00Z').getUTCDay();
-const pct = v => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(2)}%` : '—');
 const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const taipei = iso => new Date(Date.parse(iso) + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 function taipeiNow() {
@@ -58,7 +58,8 @@ function taipeiNow() {
 }
 
 const readJson = (name, fallback) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, name), 'utf8')); } catch { return fallback; } };
-const writeText = (name, text) => fs.writeFileSync(path.join(DIR, name), text);
+// 先寫暫存檔再改名：執行被中斷（逾時、取消）時，紀錄檔不會只寫一半
+const writeText = (name, text) => { const file = path.join(DIR, name), tmp = `${file}.tmp`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); };
 const writeJson = (name, v) => writeText(name, JSON.stringify(v, null, 1) + '\n');
 
 async function getJson(url, { tries = 3, timeout = 30000 } = {}) {
@@ -75,6 +76,17 @@ async function getJson(url, { tries = 3, timeout = 30000 } = {}) {
     }
   }
   throw err;
+}
+
+// 模擬帳戶的紀錄：沒有檔案＝還沒開始；有檔案卻讀不懂（只寫一半、合併衝突）就停下來，
+// 絕不當成新帳戶重新開始（那會蓋掉所有舊紀錄）。這次執行算失敗，每日自檢會寄信
+function readState() {
+  const file = path.join(DIR, 'state.json');
+  if (!fs.existsSync(file)) return null;
+  let s = null;
+  try { s = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 下面報錯 */ }
+  if (s && typeof s === 'object' && Array.isArray(s.orders) && Array.isArray(s.daily) && s.daily.length && s.strong && s.etf) return s;
+  throw new Error(`${path.basename(DIR)}/state.json 讀不懂（可能只存了一半或合併衝突）。為了不蓋掉舊紀錄，這次不記；請從 Git 歷史還原這個檔案`);
 }
 
 /* ---------- 交易日曆：平日扣掉證交所公告的休市日 ---------- */
@@ -780,7 +792,8 @@ function summarize(ctx, state) {
     asOf: state.lastDate, dataDate: ctx.M.cal[ctx.L], nextDay: nextTradingDay(state.lastDate, ctx.closed),
     start: { etf: cfg.etfCapital, strong: cfg.strongCapital, total: cfg.etfCapital + cfg.strongCapital },
     paper: { etf: last.etf, strong: last.strong, total: last.total },
-    backtest: bt && bt.date === last.date ? { etf: bt.etf, strong: bt.strong, total: bt.total } : null,
+    // 回測算不出最後一天（例如資料少了一天）時不放，免得網頁與摘要拿到空值
+    backtest: bt && bt.date === last.date && bt.total != null ? { etf: bt.etf, strong: bt.strong, total: bt.total } : null,
     slippage: {
       count: real.length, avgPct: r2(mean(real.map(o => o.diffPct))), worstPct: real.length ? r2(Math.max(...real.map(o => o.diffPct))) : null,
       buyAvgPct: r2(mean(real.filter(o => o.side === 'buy').map(o => o.diffPct))), sellAvgPct: r2(mean(real.filter(o => o.side === 'sell').map(o => o.diffPct))),
@@ -827,7 +840,7 @@ async function main() {
   const { M, meta } = await loadMarket(now, closed);
   const ctx = makeCtx(M, closed, now);
   ctx.notes.push(...notes);
-  let state = readJson('state.json', null), processed = [];
+  let state = readState(), processed = [];
   // 回測網站的資料比紀錄還舊（例如台北半夜重建時 Yahoo 暫時把前一天的加權指數給成空值，那天就掉出交易日曆）：
   // 不動紀錄，等下一次資料更新再接著記；否則回測同期會在紀錄的最後一天算不出來
   if (state && meta.lastDate < state.lastDate) {
@@ -909,10 +922,12 @@ async function main() {
   if (ctx.halt) throw new Error(ctx.halt);
   writeJson('run.json', { at: ctx.runAt, ok: true, event: EVENT, dataDate: meta.lastDate, processed, notes: ctx.notes });
 
+  // 摘要只是給人看的：數字是空值也不能讓已經存好的紀錄被當成失敗（2026-12-30 半夜就這樣失敗過一次）
+  const num = v => (Number.isFinite(v) ? Math.round(v).toLocaleString('en-US') : '—');
   const s = state.summary, pend = state.orders.filter(o => o.status === 'pending');
   const lines = [
     `資料到 ${meta.lastDate}；這次記錄 ${processed.length ? processed.join('、') : '（沒有新的交易日）'}`,
-    `模擬帳戶 ${s.paper.total.toLocaleString('en-US')}（${ETF.short} ${s.paper.etf.toLocaleString('en-US')}、${STRONG_NAME} ${s.paper.strong.toLocaleString('en-US')}）` + (s.backtest ? `；回測同期 ${s.backtest.total.toLocaleString('en-US')}` : ''),
+    `模擬帳戶 ${num(s.paper.total)}（${ETF.short} ${num(s.paper.etf)}、${STRONG_NAME} ${num(s.paper.strong)}）` + (s.backtest ? `；回測同期 ${num(s.backtest.total)}` : ''),
     pend.length ? `${s.nextDay} 的模擬單：${pend.map(o => `${o.when === 'open' ? '開盤' : '中午'}${o.side === 'buy' ? '買' : '賣'} ${o.name} ${o.id}`).join('、')}` : `${s.nextDay} 沒有模擬單`,
     ...ctx.notes,
   ];
