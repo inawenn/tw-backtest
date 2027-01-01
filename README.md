@@ -12,6 +12,7 @@
 | 網站 | GitHub Pages | 靜態網頁，不需要伺服器 |
 | 回測計算 | 看網頁的人的瀏覽器（背景執行緒） | 每次改參數約 1 秒內算完，手機也能用 |
 | 模擬下單紀錄 | GitHub Actions（資料更新後，台北 21:00 再補跑） | 替 0050 大盤開關＋強勢股輪動開一個模擬帳戶，記下每天會下的單、12:00 實際價格，並和回測比較；另有「外資排名版」「月營收動能版」「大盤開關 80%／70%＋月營收動能」「個股籃」（4 種選股各 1/4）、「大盤開關 50%＋個股籃 50%」與「正2開關 30%＋個股籃 70%」並排觀察。不會真的下單，見 [paper/README.md](paper/README.md) |
+| 每日自檢 | GitHub Actions（週一到週五台北 22:47） | 檢查每個模擬帳戶（含個股籃的每個成員）有沒有記到當天、最近一次執行有沒有失敗、排程有沒有被停用；有問題就讓這次檢查失敗，GitHub 會寄信通知，見 [paper/README.md](paper/README.md#每日自檢) |
 
 全部免費：公開倉庫的 Actions 與 Pages 不收費，不需要開著任何電腦。
 
@@ -38,6 +39,7 @@
 | `data-src/universe.json` | 內建股票清單；證交所、櫃買中心的清單抓得到時會自動補上新上市的普通股（不含存託憑證） |
 | `.github/workflows/deploy.yml` | 排程、下載資料、驗證、部署 |
 | `scripts/paper.mjs`、`.github/workflows/paper.yml`、`site/paper.html`、`paper/`、`paper-foreign/`、`paper-revmom/`、`paper-mix82/`、`paper-mix73/`、`scripts/paper-basket.mjs`、`paper-basket/`、`paper-basket55/`、`paper-lev30/` | 模擬下單紀錄（程式、排程、網頁、八個帳戶的紀錄檔；個股籃由四個成員合成，大盤開關 50%＋個股籃 50% 和正2開關 30%＋個股籃 70% 各由五個成員合成） |
+| `scripts/paper-check.mjs`、`.github/workflows/paper-check.yml` | 模擬下單每日自檢（只讀紀錄，不改任何檔案） |
 
 ## 手動更新資料
 

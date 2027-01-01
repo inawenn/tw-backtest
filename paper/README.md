@@ -112,6 +112,10 @@ App 小許股票研究的自動選股 2026-12-27 起預設改用月營收動能�
 - 網頁的「8 個帳戶總覽」把這兩個帳戶、v3.1 帳戶（大盤開關 80%＋強勢股 20%）和下面的大盤開關 50%＋個股籃 50%、正2開關 30%＋個股籃 70% 列在「整個帳戶」一組，從同一天起算比報酬、比 0050 和最大跌幅。
 - 重播檢查會跑 80%／20% 這個帳戶（70%／30% 只差金額）。
 
+## 個股籃（`paper-basket/`）
+
+策略組合研究的「個股籃」：個股的 100 萬平分給 4 種選股（月營收動能、營收動能＋營收驚喜、營收動能＋投信買超、外資排名版，各 25 萬），沒有 0050 部分。四份錢各自由 `scripts/paper.mjs` 記帳、不互相挪錢，再由 `scripts/paper-basket.mjs` 合成一個帳戶。網頁：<https://inawenn.github.io/tw-backtest/paper.html?a=basket>。規則與回測參考見 [../paper-basket/README.md](../paper-basket/README.md)。
+
 ## 大盤開關 50%＋個股籃 50%（`paper-basket55/`）
 
 策略組合研究的「D」：0050 大盤開關 50 萬，個股籃的 4 種選股各 12.5 萬，五份錢各自記帳後合成一個帳戶（和 `paper-basket/` 一樣由 `scripts/paper-basket.mjs` 合成）。網頁：<https://inawenn.github.io/tw-backtest/paper.html?a=basket55>。細節見 [../paper-basket55/README.md](../paper-basket55/README.md)。重播檢查另外跑只有 0050 部分的成員設定。
