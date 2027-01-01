@@ -111,7 +111,7 @@ async function loadHolidays(now, notes) {
       if (!years.has(String(year))) notes.push(`證交所 ${year} 年休市表沒抓到（${e.message}），暫時只排除週末`);
     }
   }
-  if (changed) writeJson('holidays.json', { source: saved.source || '證交所市場開休市日期', years: [...years].sort(), closed: [...closed].sort() });
+  if (changed) writeJson('holidays.json', { ...saved, source: saved.source || '證交所市場開休市日期', years: [...years].sort(), closed: [...closed].sort() });
   return closed;
 }
 const isTradingDay = (d, closed) => { const w = weekday(d); return w >= 1 && w <= 5 && !closed.has(d); };
@@ -119,6 +119,55 @@ function nextTradingDay(d, closed) {
   let x = d;
   for (let k = 0; k < 40; k++) { x = addDays(x, 1); if (isTradingDay(x, closed)) return x; }
   return addDays(d, 1);
+}
+
+/* ---------- 臨時休市（颱風、地震等）：證交所年度休市表沒有，事後用證交所每日市場成交資訊判斷 ---------- */
+// 最近 10 天內、休市表上是交易日、回測網站資料卻沒有的平日，證交所「每日市場成交資訊」（收盤後就有）也沒有那一天 → 那天沒開盤，
+// 記進 holidays.json（closed 與 sudden）。之後「下一個交易日」會跳過那天，每日自檢也不會以為紀錄落後；排在那天的單照舊在下一個交易日成交。
+// 當天要 17:00 以後才判斷。查不到、這個月還沒有交易日、或成交資訊還沒更新到回測資料的最後一天時不下結論。
+// 成交資訊裡還沒有更晚的交易日時先記成暫定（sure: false），之後每次執行再確認；後來查到那天有成交（或回測資料有那天）就拿掉。
+// 出任何錯都只寫進註記，不影響記帳。
+const SUDDEN_DAYS = 10, SUDDEN_AFTER = '17:00';
+const FMTQIK_URL = 'https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK';
+async function markSudden(now, closed, M, notes) {
+  try {
+    const saved = readJson('holidays.json', {}) || {};
+    const before = JSON.stringify(saved.sudden || []);
+    let sudden = (Array.isArray(saved.sudden) ? saved.sudden : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.date || '')));
+    const have = new Set(M.cal), haveLast = M.cal[M.N - 1] || '';
+    const official = new Set([...closed].filter(d => !sudden.some(x => x.date === d)));
+    const added = [], removed = sudden.filter(x => have.has(x.date)).map(x => x.date);
+    sudden = sudden.filter(x => !have.has(x.date));
+    const until = now.hm >= SUDDEN_AFTER ? now.date : addDays(now.date, -1), want = [];
+    for (let d = addDays(now.date, -SUDDEN_DAYS); d <= until; d = addDays(d, 1)) {
+      if (isTradingDay(d, official) && !have.has(d) && !sudden.some(x => x.date === d && x.sure)) want.push(d);
+    }
+    for (const mo of [...new Set(want.map(d => d.slice(0, 7)))]) {
+      let body;
+      try { body = await getJson(`${FMTQIK_URL}?date=${mo.replace('-', '')}01&response=json`, { tries: 2, timeout: 15000 }); }
+      catch (e) { notes.push(`證交所 ${mo} 每日市場成交資訊查不到（${e.message}），這次不判斷臨時休市`); continue; }
+      const days = (body?.stat === 'OK' && Array.isArray(body.data) ? body.data : [])
+        .map(r => /^(\d{2,3})\/(\d{1,2})\/(\d{1,2})$/.exec(String(r?.[0] ?? '').trim())).filter(Boolean)
+        .map(m => `${Number(m[1]) + 1911}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`).sort();
+      if (!days.length || (haveLast.startsWith(mo) && days.at(-1) < haveLast)) continue;
+      for (const d of want.filter(x => x.startsWith(mo))) {
+        const had = sudden.find(x => x.date === d);
+        if (days.includes(d)) { if (had) { sudden = sudden.filter(x => x !== had); removed.push(d); } continue; }
+        const sure = days.at(-1) > d;
+        if (had) { had.sure = had.sure || sure; continue; }
+        sudden.push({ date: d, sure, note: '證交所每日市場成交資訊沒有這一天（颱風等臨時休市）' });
+        added.push(d);
+      }
+    }
+    sudden.sort((a, b) => a.date.localeCompare(b.date));
+    for (const d of removed) closed.delete(d);
+    for (const x of sudden) closed.add(x.date);
+    if (JSON.stringify(sudden) !== before) writeJson('holidays.json', { ...saved, closed: [...closed].sort(), sudden });
+    if (added.length) notes.push(`${added.join('、')} 證交所沒有開盤（每日市場成交資訊沒有這天，可能是颱風等臨時休市），記進休市表；排在那天的單在下一個交易日成交`);
+    if (removed.length) notes.push(`${removed.join('、')} 其實有開盤，從臨時休市拿掉`);
+  } catch (e) {
+    notes.push(`判斷臨時休市時出錯（${e?.message || e}），這次略過`);
+  }
 }
 
 /* ---------- 資料：直接用回測網站已部署的資料檔 ---------- */
@@ -838,6 +887,7 @@ async function main() {
   if (!config) throw new Error('找不到 paper/config.json');
   const closed = await loadHolidays(now, notes);
   const { M, meta } = await loadMarket(now, closed);
+  await markSudden(now, closed, M, notes);
   const ctx = makeCtx(M, closed, now);
   ctx.notes.push(...notes);
   let state = readState(), processed = [];

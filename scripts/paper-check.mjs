@@ -28,9 +28,13 @@ function nowTaipei() {
   return { date: s.slice(0, 10), hm: s.slice(11, 16) };
 }
 
-// 休市日：各帳戶的 holidays.json（paper.mjs 每次執行會向證交所更新）合起來
+// 休市日：各帳戶（含個股籃的成員）的 holidays.json 合起來。paper.mjs 每次執行會向證交所更新，
+// 颱風等臨時休市也會在當天傍晚查證交所每日市場成交資訊後記進去，這裡就不會以為紀錄落後
 const closed = new Set();
-for (const [dir] of ACCTS) for (const d of readJson(path.join(ROOT, dir, 'holidays.json'))?.closed || []) closed.add(d);
+for (const [dir] of ACCTS) {
+  const base = path.join(ROOT, dir), subs = fs.existsSync(base) ? fs.readdirSync(base).map(s => path.join(dir, s)) : [];
+  for (const d of [dir, ...subs]) for (const x of readJson(path.join(ROOT, d, 'holidays.json'))?.closed || []) closed.add(x);
+}
 const isTradingDay = d => weekday(d) >= 1 && weekday(d) <= 5 && !closed.has(d);
 
 const now = nowTaipei(), NOW_MS = Date.parse(`${now.date}T${now.hm}:00+08:00`);
@@ -99,8 +103,8 @@ problems.push(...await workflows());
 const head = `模擬下單自檢（台北 ${now.date} ${now.hm}）：應該記到 ${expect}；回測網站資料到 ${src.site || '讀不到'}，Yahoo 加權指數到 ${src.yahoo || '讀不到'}`;
 const table = ['| 帳戶 | 資料夾 | 紀錄到 | 更新時間（台北） | 結果 |', '|---|---|---|---|---|', ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n');
 const hint = src.site && src.site < expect
-  ? `回測網站的資料只到 ${src.site}，比應該的 ${expect} 舊，模擬下單在等資料${src.yahoo && src.yahoo < expect ? '（Yahoo 也還沒有，資料來源晚了，通常隔天會補上）' : '（Yahoo 已經有了，可能是「更新資料並部署網站」沒跑或失敗）'}。`
-  : behind.length ? '如果今天是颱風假之類的臨時休市，紀錄落後的那幾行可以忽略。' : '照上面每一行寫的原因處理；沒把握的話把這封信轉給 Claude 看。';
+  ? `回測網站的資料只到 ${src.site}，比應該的 ${expect} 舊，模擬下單在等資料${src.yahoo && src.yahoo < expect ? '（Yahoo 也還沒有，資料來源晚了，通常隔天會補上）' : '（Yahoo 已經有了，可能是「更新資料並部署網站」沒跑或失敗）'}。颱風假之類的臨時休市通常會自動記進休市表；沒記到時也會這樣，可以忽略。`
+  : behind.length ? '颱風假之類的臨時休市通常會自動記進休市表；沒記到時，紀錄落後的那幾行可以忽略。' : '照上面每一行寫的原因處理；沒把握的話把這封信轉給 Claude 看。';
 const summary = [head, '', problems.length ? `**${problems.length} 個問題**：` : '全部正常。', ...problems.map(p => `- ${p}`), ...(problems.length ? ['', hint] : []), '', table].join('\n');
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
 console.log(summary);
